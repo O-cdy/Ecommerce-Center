@@ -1,13 +1,51 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
-DB_PATH = DATA_DIR / "shop_intel.sqlite3"
-RAW_DIR = DATA_DIR / "raw"
+
+
+def get_db_path() -> Path:
+    override = os.environ.get("SHOP_INTEL_DB_PATH")
+    if override:
+        return Path(override)
+    return DATA_DIR / "shop_intel.sqlite3"
+
+
+def get_raw_dir() -> Path:
+    override = os.environ.get("SHOP_INTEL_RAW_DIR")
+    if override:
+        return Path(override)
+    return DATA_DIR / "raw"
+
+
+# Lazy aliases — always re-read env so pytest can isolate per test.
+class _LazyPath:
+    def __init__(self, resolver):
+        self._resolver = resolver
+
+    def _p(self) -> Path:
+        return self._resolver()
+
+    def __fspath__(self) -> str:
+        return str(self._p())
+
+    def __str__(self) -> str:
+        return str(self._p())
+
+    def __truediv__(self, other):
+        return self._p() / other
+
+    def __getattr__(self, name):
+        return getattr(self._p(), name)
+
+
+DB_PATH = _LazyPath(get_db_path)
+RAW_DIR = _LazyPath(get_raw_dir)
 
 
 def ensure_data_dirs() -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    RAW_DIR.mkdir(parents=True, exist_ok=True)
+    get_db_path().parent.mkdir(parents=True, exist_ok=True)
+    get_raw_dir().mkdir(parents=True, exist_ok=True)

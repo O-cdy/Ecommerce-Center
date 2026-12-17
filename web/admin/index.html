@@ -34,10 +34,26 @@
     const state = { tab: "projects", projectId: localStorage.getItem("si_project_id") || "" };
 
     async function api(path, opts) {
-      const r = await fetch(path, Object headers: { "Content-Type": "application/json" }, ...opts });
+      const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...(opts || {}) });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.detail || r.statusText);
       return data;
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function probePill(status) {
+      const s = status || "pending";
+      const cls = s === "pass" ? "ok" : (s === "pending" ? "warn" : "bad");
+      const label = s === "pass" ? "pass" : (s === "pending" ? "pending" : "fail");
+      return `<span class="pill ${cls}">${escapeHtml(label)}</span>`;
     }
 
     async function loadProjects() {
@@ -101,11 +117,11 @@
       const body = document.getElementById("sites-body");
       body.innerHTML = (data.sites || []).map(s => `
         <tr>
-          <td>${s.brand}</td><td>${s.region || ""}</td>
-          <td><code>${s.base_url}</code></td><td>${s.form}</td>
-          <td><span class="pill ${s.probe_ratio === "pass" ? "ok" : "bad"}">${s.probe_ratio || "未测"}</span> ${s.probe_reason || ""}</td>
+          <td>${escapeHtml(s.brand)}</td><td>${escapeHtml(s.region || "")}</td>
+          <td><code>${escapeHtml(s.base_url)}</code></td><td>${escapeHtml(s.form)}</td>
+          <td>${probePill(s.probe_status || s.probe_ratio)} ${escapeHtml(s.probe_reason || "")}</td>
           <td>${s.enabled ? "是" : "否"}</td>
-          <td><button class="btn wide" data-probe="${s.id}">探测</button></td>
+          <td><button type="button" class="btn wide" data-probe="${escapeHtml(s.id)}">探测</button></td>
         </tr>`).join("");
       body.querySelectorAll("[data-probe]").forEach(btn => {
         btn.onclick = async () => {

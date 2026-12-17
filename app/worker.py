@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from app.paths import DB_PATH, RAW_DIR, ensure_data_dirs
+from app.paths import get_db_path, get_raw_dir, ensure_data_dirs
 from collectors.registry import get_collector
 from models import CollectJob
 from storage.db import connect, init_db
@@ -48,7 +48,7 @@ class JobWorker:
 
     def process_one(self) -> bool:
         ensure_data_dirs()
-        conn = connect(DB_PATH)
+        conn = connect(get_db_path())
         init_db(conn)
         repo = Repository(conn)
         job = repo.claim_next_job()
@@ -62,7 +62,7 @@ class JobWorker:
             traceback.print_exc()
         finally:
             try:
-                purge_raw(RAW_DIR, older_than_days=60)
+                purge_raw(get_raw_dir(), older_than_days=60)
             except Exception:
                 pass
             conn.close()
@@ -88,10 +88,12 @@ class JobWorker:
             if not site:
                 errors.append(f"site {site_id} missing")
                 continue
-            if site.get("probe_ratio") != "pass" or not site.get("enabled"):
-                errors.append(f"site {site_id} blocked: probe={site.get('probe_ratio')} enabled={site.get('enabled')}")
+            if site.get("probe_status") != "pass" or not site.get("enabled"):
+                errors.append(
+                    f"site {site_id} blocked: probe_status={site.get('probe_status')} enabled={site.get('enabled')}"
+                )
                 continue
-            raw_dir = RAW_DIR / project_id / site_id / bday
+            raw_dir = get_raw_dir() / project_id / site_id / bday
             raw_dir.mkdir(parents=True, exist_ok=True)
             cjob = CollectJob(
                 job_id=job["id"],

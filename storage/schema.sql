@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS products (
   tags TEXT,
   featured_image TEXT,
   source_url TEXT,
+  first_seen_at TEXT,
   updated_at TEXT NOT NULL,
   UNIQUE(site_id, handle)
 );
@@ -55,9 +56,12 @@ CREATE TABLE IF NOT EXISTS variants (
   sku TEXT,
   option_values TEXT,
   ever_available INTEGER NOT NULL DEFAULT 0,
+  first_seen_at TEXT,
   updated_at TEXT NOT NULL,
   UNIQUE(site_id, source_variant_id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_variants_product ON variants(product_id);
 
 CREATE TABLE IF NOT EXISTS variant_latest (
   variant_id TEXT PRIMARY KEY REFERENCES variants(id),
@@ -81,6 +85,7 @@ CREATE TABLE IF NOT EXISTS variant_events (
   site_id TEXT NOT NULL,
   event_type TEXT NOT NULL,
   price INTEGER,
+  prev_price INTEGER,
   compare_at_price INTEGER,
   available INTEGER,
   currency TEXT,
@@ -90,6 +95,7 @@ CREATE TABLE IF NOT EXISTS variant_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_project_captured ON variant_events(project_id, captured_at);
+CREATE INDEX IF NOT EXISTS idx_events_variant_captured ON variant_events(variant_id, captured_at);
 
 CREATE TABLE IF NOT EXISTS variant_daily (
   variant_id TEXT NOT NULL REFERENCES variants(id),
@@ -97,6 +103,7 @@ CREATE TABLE IF NOT EXISTS variant_daily (
   site_id TEXT NOT NULL,
   business_date TEXT NOT NULL,
   min_effective_price INTEGER,
+  compare_at_price INTEGER,
   currency TEXT,
   available_any INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL,
@@ -117,6 +124,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   started_at TEXT,
   finished_at TEXT
 );
+
+CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at);
 
 CREATE TABLE IF NOT EXISTS fx_rates (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

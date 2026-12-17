@@ -277,12 +277,13 @@ class Repository:
                 )
                 if changed:
                     event_type = self._event_type(prev, fact)
+                    prev_price = None if prev is None else prev["price"]
                     self.conn.execute(
                         """
                         INSERT INTO variant_events(
-                          variant_id, project_id, site_id, event_type, price, compare_at_price,
+                          variant_id, project_id, site_id, event_type, price, prev_price, compare_at_price,
                           available, currency, captured_at, raw_payload_path, detail
-                        ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
                         """,
                         (
                             variant_id,
@@ -290,6 +291,7 @@ class Repository:
                             site_id,
                             event_type,
                             fact.price,
+                            prev_price,
                             fact.compare_at_price,
                             1 if fact.available else 0,
                             fact.currency,
@@ -315,7 +317,14 @@ class Repository:
             facts=batch.facts,
         )
 
-    def list_latest_skus(self, project_id: str, site_id: str | None = None) -> list[dict[str, Any]]:
+    def list_latest_skus(
+        self,
+        project_id: str,
+        site_id: str | None = None,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
         sql = """
           SELECT v.id AS variant_id, v.sku, v.ever_available, v.source_variant_id,
                  p.handle, p.title, p.vendor, p.product_type, p.featured_image, p.tags,
@@ -332,7 +341,48 @@ class Repository:
             sql += " AND l.site_id = ?"
             args.append(site_id)
         sql += " ORDER BY p.title, v.sku"
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            args.extend([int(limit), int(offset)])
         return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+
+    def count_latest_skus(self, project_id: str, site_id: str | None = None) -> int:
+        sql = "SELECT COUNT(*) AS c FROM variant_latest WHERE project_id=?"
+        args: list[Any] = [project_id]
+        if site_id:
+            sql += " AND site_id=?"
+            args.append(site_id)
+        return int(self.conn.execute(sql, args).fetchone()["c"])
+
+    def disable_unprobed_sites(self, *, brands: list[str] | None = None) -> int:
+        """Force pending+disabled for sites that are not probe pass (C7 cleanup)."""
+        now = _utc_now()
+        if brands:
+            placeholders = ",".join("?" for _ in brands)
+            site_rows = self.conn.execute(
+                f"SELECT id FROM sites WHERE lower(brand) IN ({placeholders}) AND IFNULL(probe_status,'') != 'pass'",
+                [b.lower() for b in brands],
+            ).fetchall()
+        else:
+            site_rows = self.conn.execute(
+                "SELECT id FROM sites WHERE IFNULL(probe_status,'') != 'pass'"
+            ).fetchall()
+        site_ids = [r["id"] for r in site_rows]
+        if site_ids:
+            ph = ",".join("?" for _ in site_ids)
+            self.conn.execute(f"DELETE FROM variant_latest WHERE site_id IN ({ph})", site_ids)
+            self.conn.execute(f"DELETE FROM variant_events WHERE site_id IN ({ph})", site_ids)
+            self.conn.execute(f"DELETE FROM variant_daily WHERE site_id IN ({ph})", site_ids)
+            self.conn.execute(
+                f"""
+                UPDATE sites SET enabled=0, probe_status='pending', probe_ratio='pending',
+                  probe_reason=COALESCE(probe_reason, 'cleared: not probe-pass; write blocked'),
+                  updated_at=?
+                WHERE id IN ({ph})
+                """,
+                [now, *site_ids],
+            )
+        return len(site_ids)
 
     def get_variant_detail(self, project_id: str, variant_id: str) -> dict[str, Any] | None:
         rows = self.list_latest_skus(project_id)
@@ -394,8 +444,8 @@ class Repository:
                 """
                 INSERT INTO products(
                   id, project_id, site_id, handle, title, vendor, product_type, tags,
-                  featured_image, source_url, updated_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                  featured_image, source_url, first_seen_at, updated_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     product_id,
@@ -408,6 +458,7 @@ class Repository:
                     json.dumps(fact.tags or [], ensure_ascii=False),
                     fact.featured_image,
                     fact.source_url,
+                    now,
                     now,
                 ),
             )
@@ -441,8 +492,8 @@ class Repository:
                 """
                 INSERT INTO variants(
                   id, project_id, site_id, product_id, source_variant_id, sku, option_values,
-                  ever_available, updated_at
-                ) VALUES(?,?,?,?,?,?,?,?,?)
+                  ever_available, first_seen_at, updated_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     variant_id,
@@ -453,6 +504,7 @@ class Repository:
                     fact.sku,
                     json.dumps(fact.option_values or {}, ensure_ascii=False),
                     ever,
+                    now,
                     now,
                 ),
             )
@@ -474,17 +526,19 @@ class Repository:
     ) -> None:
         now = _utc_now()
         row = self.conn.execute(
-            "SELECT min_effective_price, available_any FROM variant_daily WHERE variant_id=? AND business_date=?",
+            "SELECT min_effective_price, compare_at_price, available_any FROM variant_daily WHERE variant_id=? AND business_date=?",
             (variant_id, business_date),
         ).fetchone()
-        effective = fact.price if fact.available else None
+        # Ignore price <= 0 (customization / placeholder SKUs must not pull daily min down).
+        effective = fact.price if (fact.available and fact.price is not None and fact.price > 0) else None
+        compare = fact.compare_at_price if (fact.compare_at_price is not None and fact.compare_at_price > 0) else None
         if row is None:
             self.conn.execute(
                 """
                 INSERT INTO variant_daily(
                   variant_id, project_id, site_id, business_date, min_effective_price,
-                  currency, available_any, updated_at
-                ) VALUES(?,?,?,?,?,?,?,?)
+                  compare_at_price, currency, available_any, updated_at
+                ) VALUES(?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     variant_id,
@@ -492,6 +546,7 @@ class Repository:
                     site_id,
                     business_date,
                     effective,
+                    compare,
                     fact.currency,
                     1 if fact.available else 0,
                     now,
@@ -502,13 +557,16 @@ class Repository:
         if effective is not None:
             if min_price is None or effective < min_price:
                 min_price = effective
+        compare_at = row["compare_at_price"] if "compare_at_price" in row.keys() else None
+        if compare is not None:
+            compare_at = compare
         available_any = 1 if (row["available_any"] or fact.available) else 0
         self.conn.execute(
             """
-            UPDATE variant_daily SET min_effective_price=?, currency=?, available_any=?, updated_at=?
+            UPDATE variant_daily SET min_effective_price=?, compare_at_price=?, currency=?, available_any=?, updated_at=?
             WHERE variant_id=? AND business_date=?
             """,
-            (min_price, fact.currency, available_any, now, variant_id, business_date),
+            (min_price, compare_at, fact.currency, available_any, now, variant_id, business_date),
         )
 
     @staticmethod

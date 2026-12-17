@@ -14,7 +14,7 @@ from app.scheduler import scheduler
 from app.worker import worker
 from storage.db import connect, init_db
 from storage.repository import Repository
-from app.paths import DB_PATH
+from app.paths import get_db_path
 
 
 def _load_display_name() -> str:
@@ -29,7 +29,7 @@ def _load_display_name() -> str:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_data_dirs()
-    conn = connect(DB_PATH)
+    conn = connect(get_db_path())
     init_db(conn)
     conn.close()
     worker.start()

@@ -1,5 +1,9 @@
 # 开发变更
 
+## 2026-12-17T11:05:57Z
+
+切片 1 复核修复：admin fetch 语法 + HTML 转义；`SHOP_INTEL_DB_PATH` 测试库隔离；probe 三态 pass/fail/pending（429→pending，删 ratio≈1 伪 pass，.js 404→JSON-LD/og 第二校验）；去掉 Keychron 伪造 pass；Board 分页与 390 卡片价；schema 索引/first_seen_at/prev_price/daily.compare_at_price；0 元不计 daily 最低价。pytest 29 绿；真站 Jackery+Anker SOLIX 当前 .js 429 如实 pending；Playwright 四视口 ACCEPT_BROWSER_OK。
+
 ## 2026-12-17T10:00:10Z
 
 落地垂直切片 1：discovery/collectors/storage/api/web + worker/scheduler；raw `.json.gz`；pytest 23 绿；fixture×100 冒烟 + Keychron 真站 products.json 落库；服务 `127.0.0.1:8767` 验收。切片 2 / 底座回写仅里程碑。

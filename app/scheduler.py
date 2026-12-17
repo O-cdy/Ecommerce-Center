@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from app.paths import DB_PATH, ensure_data_dirs
+from app.paths import get_db_path, ensure_data_dirs
 from storage.db import connect, init_db
 from storage.repository import Repository
 
@@ -61,12 +61,12 @@ class DailyScheduler:
 
     def _enqueue_daily(self) -> None:
         ensure_data_dirs()
-        conn = connect(DB_PATH)
+        conn = connect(get_db_path())
         init_db(conn)
         repo = Repository(conn)
         projects = [p for p in repo.list_projects() if p.get("enabled")]
         for p in projects:
-            sites = [s for s in repo.list_sites(p["id"]) if s.get("enabled") and s.get("probe_ratio") == "pass"]
+            sites = [s for s in repo.list_sites(p["id"]) if s.get("enabled") and s.get("probe_status") == "pass"]
             if not sites:
                 continue
             repo.create_job(

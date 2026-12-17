@@ -109,13 +109,14 @@ def probe_site(project_id: str, site_id: str):
     if not site or site["project_id"] != project_id:
         raise HTTPException(404, "site not found")
     result = probe_shopify_ratio(site["base_url"])
-    enabled = bool(result.ratio_ok and result.is_shopify)
+    # C7: only pass enables write; pending/fail stay disabled.
+    enabled = bool(result.status == "pass" and result.ratio_ok and result.is_shopify)
     repo.update_site_probe(
         site_id,
         is_shopify=result.is_shopify,
         collect_mode=result.collect_mode,
         probe_status=result.status,
-        probe_ratio="pass" if result.ratio_ok else "fail",
+        probe_ratio=result.status,
         probe_reason=result.reason,
         enabled=enabled,
         currency=site.get("currency"),

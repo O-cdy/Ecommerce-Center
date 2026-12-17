@@ -5,6 +5,13 @@ from pathlib import Path
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
+_COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
+    ("products", "first_seen_at", "TEXT"),
+    ("variants", "first_seen_at", "TEXT"),
+    ("variant_daily", "compare_at_price", "INTEGER"),
+    ("variant_events", "prev_price", "INTEGER"),
+]
+
 
 def connect(db_path: str | Path) -> sqlite3.Connection:
     path = Path(db_path)
@@ -17,6 +24,25 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def _existing_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {r["name"] for r in rows}
+
+
+def migrate_schema(conn: sqlite3.Connection) -> None:
+    for table, column, col_type in _COLUMN_MIGRATIONS:
+        cols = _existing_columns(conn, table)
+        if cols and column not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}")
+    # Indexes are idempotent via IF NOT EXISTS in schema.sql; re-run key ones for old DBs.
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_events_variant_captured ON variant_events(variant_id, captured_at)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_variants_product ON variants(product_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at)")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     sql = SCHEMA_PATH.read_text(encoding="utf-8")
     conn.executescript(sql)
+    migrate_schema(conn)

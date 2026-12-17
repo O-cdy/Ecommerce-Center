@@ -25,7 +25,18 @@
   </header>
   <main class="pane">
     <div class="muted" id="meta">输入：project_id 仅此一项</div>
-    <div class="table-wrap" style="margin-top:12px">
+    <div class="pager">
+      <label>每页
+        <select id="page-size">
+          <option value="50" selected>50</option>
+          <option value="100">100</option>
+        </select>
+      </label>
+      <button type="button" class="btn wide" id="prev-page">上一页</button>
+      <span id="page-info">—</span>
+      <button type="button" class="btn wide" id="next-page">下一页</button>
+    </div>
+    <div class="table-wrap desktop-only" style="margin-top:8px">
       <table>
         <thead>
           <tr>
@@ -36,10 +47,16 @@
         <tbody id="sku-body"><tr><td colspan="8" class="muted">加载中…</td></tr></tbody>
       </table>
     </div>
+    <div class="sku-cards" id="sku-cards" aria-live="polite"></div>
     <div id="detail" class="card" style="margin-top:12px; display:none"></div>
   </main>
   <script>
-    const state = { projectId: localStorage.getItem("si_project_id") || "" };
+    const state = {
+      projectId: localStorage.getItem("si_project_id") || "",
+      limit: Number(localStorage.getItem("si_page_size") || 50),
+      offset: 0,
+      total: 0,
+    };
 
     async function api(path) {
       const r = await fetch(path);
@@ -58,47 +75,90 @@
       state.projectId = sel.value;
       localStorage.setItem("si_project_id", state.projectId || "");
       document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
+      const sizeSel = document.getElementById("page-size");
+      sizeSel.value = String(state.limit === 100 ? 100 : 50);
+      sizeSel.onchange = () => {
+        state.limit = Number(sizeSel.value);
+        state.offset = 0;
+        localStorage.setItem("si_page_size", String(state.limit));
+        loadSkus();
+      };
+      document.getElementById("prev-page").onclick = () => {
+        state.offset = Math.max(0, state.offset - state.limit);
+        loadSkus();
+      };
+      document.getElementById("next-page").onclick = () => {
+        if (state.offset + state.limit < state.total) {
+          state.offset += state.limit;
+          loadSkus();
+        }
+      };
       sel.onchange = () => {
         state.projectId = sel.value;
+        state.offset = 0;
         localStorage.setItem("si_project_id", state.projectId);
         document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
         loadSkus();
       };
-      document.getElementById("refresh").onclick = loadSkus;
+      document.getElementById("refresh").onclick = () => { state.offset = 0; loadSkus(); };
       await loadSkus();
+    }
+
+    function renderRows(rows) {
+      const body = document.getElementById("sku-body");
+      const cards = document.getElementById("sku-cards");
+      if (!rows.length) {
+        body.innerHTML = `<tr><td colspan="8">这个项目还没有可展示的 SKU。去管理后台探测并采集。</td></tr>`;
+        cards.innerHTML = `<div class="muted">这个项目还没有可展示的 SKU。</div>`;
+        return;
+      }
+      body.innerHTML = rows.map(r => `
+        <tr data-vid="${r.variant_id}" style="cursor:pointer">
+          <td>${r.title || r.handle}</td>
+          <td>${r.sku || r.source_variant_id || ""}</td>
+          <td>${r.brand || ""}</td>
+          <td>${r.region || ""}</td>
+          <td>${SIFormat.formatMoney(r.price, r.currency)}</td>
+          <td>${SIFormat.formatMoney(r.compare_at_price, r.currency)}</td>
+          <td><span class="pill ${r.available ? "ok" : "bad"}">${r.available ? "是" : "否"}</span></td>
+          <td class="muted">${r.captured_at || ""}</td>
+        </tr>`).join("");
+      cards.innerHTML = rows.map(r => `
+        <div class="sku-card" data-vid="${r.variant_id}">
+          <div class="row">
+            <div class="title">${r.title || r.handle}</div>
+            <div class="price">${SIFormat.formatMoney(r.price, r.currency)}</div>
+          </div>
+          <div class="muted">${r.brand || ""} · ${r.region || ""} · ${r.sku || r.source_variant_id || ""}</div>
+        </div>`).join("");
+      body.querySelectorAll("tr[data-vid]").forEach(tr => {
+        tr.onclick = () => openDetail(tr.dataset.vid);
+      });
+      cards.querySelectorAll(".sku-card[data-vid]").forEach(card => {
+        card.onclick = () => openDetail(card.dataset.vid);
+      });
     }
 
     async function loadSkus() {
       const pid = state.projectId;
       document.getElementById("meta").textContent = "project_id=" + (pid || "(空)");
-      const body = document.getElementById("sku-body");
       if (!pid) {
-        body.innerHTML = `<tr><td colspan="8">请先在管理后台创建项目</td></tr>`;
+        document.getElementById("sku-body").innerHTML = `<tr><td colspan="8">请先在管理后台创建项目</td></tr>`;
+        document.getElementById("sku-cards").innerHTML = "";
+        document.getElementById("page-info").textContent = "—";
         return;
       }
       try {
-        const data = await api(`/api/projects/${pid}/skus`);
+        const data = await api(`/api/projects/${pid}/skus?limit=${state.limit}&offset=${state.offset}`);
         const rows = data.skus || [];
-        if (!rows.length) {
-          body.innerHTML = `<tr><td colspan="8">这个项目还没有可展示的 SKU。去管理后台探测并采集。</td></tr>`;
-          return;
-        }
-        body.innerHTML = rows.map(r => `
-          <tr data-vid="${r.variant_id}" style="cursor:pointer">
-            <td>${r.title || r.handle}</td>
-            <td>${r.sku || r.source_variant_id || ""}</td>
-            <td>${r.brand || ""}</td>
-            <td>${r.region || ""}</td>
-            <td>${SIFormat.formatMoney(r.price, r.currency)}</td>
-            <td>${SIFormat.formatMoney(r.compare_at_price, r.currency)}</td>
-            <td><span class="pill ${r.available ? "ok" : "bad"}">${r.available ? "是" : "否"}</span></td>
-            <td class="muted">${r.captured_at || ""}</td>
-          </tr>`).join("");
-        body.querySelectorAll("tr[data-vid]").forEach(tr => {
-          tr.onclick = () => openDetail(tr.dataset.vid);
-        });
+        state.total = data.total || rows.length;
+        const page = Math.floor(state.offset / state.limit) + 1;
+        const pages = Math.max(1, Math.ceil(state.total / state.limit));
+        document.getElementById("page-info").textContent = `${page}/${pages} · 共 ${state.total}`;
+        renderRows(rows);
       } catch (e) {
-        body.innerHTML = `<tr><td colspan="8">${e.message}</td></tr>`;
+        document.getElementById("sku-body").innerHTML = `<tr><td colspan="8">${e.message}</td></tr>`;
+        document.getElementById("sku-cards").innerHTML = `<div class="muted">${e.message}</div>`;
       }
     }
 
@@ -117,7 +177,7 @@
         <ul>${(data.daily || []).slice(0, 14).map(d => `<li>${d.business_date} min=${d.min_effective_price}</li>`).join("") || "<li>无</li>"}</ul>`;
     }
 
-    boot().catch(e => alert(e.message));
+    boot().catch(e => { document.getElementById("meta").textContent = String(e); });
   </script>
 </body>
 </html>
