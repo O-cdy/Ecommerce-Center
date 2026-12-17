@@ -64,6 +64,13 @@ class DailyScheduler:
         conn = connect(get_db_path())
         init_db(conn)
         repo = Repository(conn)
+        # Sync FX before enqueue so board day-cut has a fresh quote.
+        try:
+            from fx.service import FxService
+
+            FxService(repo).sync_daily(base="USD")
+        except Exception:
+            pass
         projects = [p for p in repo.list_projects() if p.get("enabled")]
         for p in projects:
             sites = [s for s in repo.list_sites(p["id"]) if s.get("enabled") and s.get("probe_status") == "pass"]

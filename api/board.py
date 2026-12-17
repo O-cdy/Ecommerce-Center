@@ -1,18 +1,109 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
+from analytics.filters import QueryFilter
+from analytics.query import BoardQueryService
 from api.deps import get_repo
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["board"])
 
 
+def _parse_bool(v: str | None) -> bool | None:
+    if v is None or v == "":
+        return None
+    return v.lower() in ("1", "true", "yes", "on")
+
+
+def _base_filter(
+    *,
+    days: int | None,
+    brand: str | None,
+    site_id: str | None,
+    q: str | None,
+    promo: str | None,
+    available: str | None,
+    ever_available: str | None,
+    price_min: float | None,
+    price_max: float | None,
+    kpi: str | None = None,
+    sort: str = "updated_at",
+    order: str = "desc",
+    limit: int = 50,
+    offset: int = 0,
+    display: str = "native",
+    window: str = "30",
+) -> QueryFilter:
+    brands = [b.strip() for b in (brand or "").split(",") if b.strip()]
+    sites = [s.strip() for s in (site_id or "").split(",") if s.strip()]
+    return QueryFilter(
+        days=days,
+        brands=brands,
+        site_ids=sites,
+        price_min_base=price_min,
+        price_max_base=price_max,
+        q=q,
+        promo=_parse_bool(promo),
+        available=_parse_bool(available),
+        ever_available=_parse_bool(ever_available),
+        kpi=kpi,
+        sort=sort,
+        order=order,
+        limit=limit,
+        offset=offset,
+        display_mode=display,
+        window=window,
+    )
+
+
+@router.get("/overview")
+def overview(
+    project_id: str,
+    days: int | None = 7,
+    brand: str | None = None,
+    site_id: str | None = None,
+    q: str | None = None,
+    promo: str | None = None,
+    available: str | None = None,
+    ever_available: str | None = None,
+    price_min: float | None = None,
+    price_max: float | None = None,
+):
+    repo = get_repo()
+    if not repo.get_project(project_id):
+        raise HTTPException(404, "project not found")
+    flt = _base_filter(
+        days=days,
+        brand=brand,
+        site_id=site_id,
+        q=q,
+        promo=promo,
+        available=available,
+        ever_available=ever_available,
+        price_min=price_min,
+        price_max=price_max,
+    )
+    return BoardQueryService(repo).overview(project_id, flt)
+
+
 @router.get("/skus")
 def list_skus(
     project_id: str,
+    days: int | None = 7,
+    brand: str | None = None,
     site_id: str | None = None,
+    q: str | None = None,
+    promo: str | None = None,
+    available: str | None = None,
+    ever_available: str | None = None,
+    price_min: float | None = None,
+    price_max: float | None = None,
+    kpi: str | None = None,
+    sort: str = "updated_at",
+    order: str = "desc",
     limit: int = 50,
     offset: int = 0,
+    display: str = "native",
 ):
     repo = get_repo()
     if not repo.get_project(project_id):
@@ -21,17 +112,38 @@ def list_skus(
         limit = 50
     if offset < 0:
         offset = 0
-    total = repo.count_latest_skus(project_id, site_id=site_id)
-    rows = repo.list_latest_skus(project_id, site_id=site_id, limit=limit, offset=offset)
-    return {"skus": rows, "count": len(rows), "total": total, "limit": limit, "offset": offset}
+    flt = _base_filter(
+        days=days,
+        brand=brand,
+        site_id=site_id,
+        q=q,
+        promo=promo,
+        available=available,
+        ever_available=ever_available,
+        price_min=price_min,
+        price_max=price_max,
+        kpi=kpi,
+        sort=sort,
+        order=order,
+        limit=limit,
+        offset=offset,
+        display=display,
+    )
+    return BoardQueryService(repo).skus(project_id, flt)
 
 
 @router.get("/skus/{variant_id}")
-def sku_detail(project_id: str, variant_id: str):
+def sku_detail(
+    project_id: str,
+    variant_id: str,
+    window: str = Query("30"),
+    days: int | None = 7,
+):
     repo = get_repo()
     if not repo.get_project(project_id):
         raise HTTPException(404, "project not found")
-    detail = repo.get_variant_detail(project_id, variant_id)
+    flt = QueryFilter(window=window, days=days)
+    detail = BoardQueryService(repo).sku_detail(project_id, variant_id, flt)
     if not detail:
         raise HTTPException(404, "sku not found")
     return detail

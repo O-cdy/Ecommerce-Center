@@ -4,180 +4,36 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>看板 · shop-intel</title>
+  <link rel="stylesheet" href="/web/shared/tokens.css" />
   <link rel="stylesheet" href="/web/shared/chrome.css" />
-  <script src="/web/shared/format.js"></script>
 </head>
-<body>
+<body data-host="app">
   <header class="topbar">
     <div class="brand-block">
       <strong class="brand-title" id="display-name">shop-intel</strong>
       <span class="brand-sub" id="project-label">—</span>
     </div>
-    <div class="chrome-seg">
+    <div class="chrome-seg board-only">
       <label>项目
         <select id="project-select"></select>
       </label>
     </div>
     <div class="topbar-actions">
+      <span class="muted" id="fx-meta">FX —</span>
       <button type="button" class="icon-btn" id="refresh" title="刷新">↻</button>
-      <a class="icon-btn" href="/web/admin/" title="管理后台">A</a>
+      <a class="icon-btn board-only" href="/web/admin/" title="管理后台">A</a>
     </div>
   </header>
-  <main class="pane">
-    <div class="muted" id="meta">输入：project_id 仅此一项</div>
-    <div class="pager">
-      <label>每页
-        <select id="page-size">
-          <option value="50" selected>50</option>
-          <option value="100">100</option>
-        </select>
-      </label>
-      <button type="button" class="btn wide" id="prev-page">上一页</button>
-      <span id="page-info">—</span>
-      <button type="button" class="btn wide" id="next-page">下一页</button>
-    </div>
-    <div class="table-wrap desktop-only" style="margin-top:8px">
-      <table>
-        <thead>
-          <tr>
-            <th>产品</th><th>SKU</th><th>品牌</th><th>站点</th>
-            <th>到手价</th><th>划线价</th><th>可售</th><th>采集时间</th>
-          </tr>
-        </thead>
-        <tbody id="sku-body"><tr><td colspan="8" class="muted">加载中…</td></tr></tbody>
-      </table>
-    </div>
-    <div class="sku-cards" id="sku-cards" aria-live="polite"></div>
-    <div id="detail" class="card" style="margin-top:12px; display:none"></div>
+  <main class="board-host pane">
+    <div id="state-banner" class="state-banner" hidden></div>
+    <section id="kpi-strip" class="kpi-strip-host"></section>
+    <section id="insight-strip" class="insight-strip-host"></section>
+    <section id="filter-bar" class="filter-bar-host"></section>
+    <section id="table-root" class="table-host"></section>
+    <section id="sku-cards" class="sku-cards" aria-live="polite"></section>
+    <section id="pager" class="pager-host"></section>
   </main>
-  <script>
-    const state = {
-      projectId: localStorage.getItem("si_project_id") || "",
-      limit: Number(localStorage.getItem("si_page_size") || 50),
-      offset: 0,
-      total: 0,
-    };
-
-    async function api(path) {
-      const r = await fetch(path);
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.detail || r.statusText);
-      return data;
-    }
-
-    async function boot() {
-      const h = await api("/api/health");
-      document.getElementById("display-name").textContent = h.display_name || "shop-intel";
-      const projects = (await api("/api/projects")).projects || [];
-      const sel = document.getElementById("project-select");
-      sel.innerHTML = projects.map(p => `<option value="${p.id}">${p.name}</option>`).join("") || `<option value="">无项目</option>`;
-      if (state.projectId) sel.value = state.projectId;
-      state.projectId = sel.value;
-      localStorage.setItem("si_project_id", state.projectId || "");
-      document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
-      const sizeSel = document.getElementById("page-size");
-      sizeSel.value = String(state.limit === 100 ? 100 : 50);
-      sizeSel.onchange = () => {
-        state.limit = Number(sizeSel.value);
-        state.offset = 0;
-        localStorage.setItem("si_page_size", String(state.limit));
-        loadSkus();
-      };
-      document.getElementById("prev-page").onclick = () => {
-        state.offset = Math.max(0, state.offset - state.limit);
-        loadSkus();
-      };
-      document.getElementById("next-page").onclick = () => {
-        if (state.offset + state.limit < state.total) {
-          state.offset += state.limit;
-          loadSkus();
-        }
-      };
-      sel.onchange = () => {
-        state.projectId = sel.value;
-        state.offset = 0;
-        localStorage.setItem("si_project_id", state.projectId);
-        document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
-        loadSkus();
-      };
-      document.getElementById("refresh").onclick = () => { state.offset = 0; loadSkus(); };
-      await loadSkus();
-    }
-
-    function renderRows(rows) {
-      const body = document.getElementById("sku-body");
-      const cards = document.getElementById("sku-cards");
-      if (!rows.length) {
-        body.innerHTML = `<tr><td colspan="8">这个项目还没有可展示的 SKU。去管理后台探测并采集。</td></tr>`;
-        cards.innerHTML = `<div class="muted">这个项目还没有可展示的 SKU。</div>`;
-        return;
-      }
-      body.innerHTML = rows.map(r => `
-        <tr data-vid="${r.variant_id}" style="cursor:pointer">
-          <td>${r.title || r.handle}</td>
-          <td>${r.sku || r.source_variant_id || ""}</td>
-          <td>${r.brand || ""}</td>
-          <td>${r.region || ""}</td>
-          <td>${SIFormat.formatMoney(r.price, r.currency)}</td>
-          <td>${SIFormat.formatMoney(r.compare_at_price, r.currency)}</td>
-          <td><span class="pill ${r.available ? "ok" : "bad"}">${r.available ? "是" : "否"}</span></td>
-          <td class="muted">${r.captured_at || ""}</td>
-        </tr>`).join("");
-      cards.innerHTML = rows.map(r => `
-        <div class="sku-card" data-vid="${r.variant_id}">
-          <div class="row">
-            <div class="title">${r.title || r.handle}</div>
-            <div class="price">${SIFormat.formatMoney(r.price, r.currency)}</div>
-          </div>
-          <div class="muted">${r.brand || ""} · ${r.region || ""} · ${r.sku || r.source_variant_id || ""}</div>
-        </div>`).join("");
-      body.querySelectorAll("tr[data-vid]").forEach(tr => {
-        tr.onclick = () => openDetail(tr.dataset.vid);
-      });
-      cards.querySelectorAll(".sku-card[data-vid]").forEach(card => {
-        card.onclick = () => openDetail(card.dataset.vid);
-      });
-    }
-
-    async function loadSkus() {
-      const pid = state.projectId;
-      document.getElementById("meta").textContent = "project_id=" + (pid || "(空)");
-      if (!pid) {
-        document.getElementById("sku-body").innerHTML = `<tr><td colspan="8">请先在管理后台创建项目</td></tr>`;
-        document.getElementById("sku-cards").innerHTML = "";
-        document.getElementById("page-info").textContent = "—";
-        return;
-      }
-      try {
-        const data = await api(`/api/projects/${pid}/skus?limit=${state.limit}&offset=${state.offset}`);
-        const rows = data.skus || [];
-        state.total = data.total || rows.length;
-        const page = Math.floor(state.offset / state.limit) + 1;
-        const pages = Math.max(1, Math.ceil(state.total / state.limit));
-        document.getElementById("page-info").textContent = `${page}/${pages} · 共 ${state.total}`;
-        renderRows(rows);
-      } catch (e) {
-        document.getElementById("sku-body").innerHTML = `<tr><td colspan="8">${e.message}</td></tr>`;
-        document.getElementById("sku-cards").innerHTML = `<div class="muted">${e.message}</div>`;
-      }
-    }
-
-    async function openDetail(vid) {
-      const data = await api(`/api/projects/${state.projectId}/skus/${vid}`);
-      const box = document.getElementById("detail");
-      box.style.display = "block";
-      const l = data.latest;
-      box.innerHTML = `
-        <h3 style="margin:0 0 8px">${l.title} · ${l.sku || ""}</h3>
-        <div>${SIFormat.formatMoney(l.price, l.currency)} · 可售 ${l.available ? "是" : "否"} · ever_available=${l.ever_available}</div>
-        <div class="muted">${l.source_url || ""}</div>
-        <h4>近期事件</h4>
-        <ul>${(data.events || []).slice(0, 8).map(e => `<li>${e.captured_at} ${e.event_type} ${e.detail || ""}</li>`).join("") || "<li>无</li>"}</ul>
-        <h4>日汇总</h4>
-        <ul>${(data.daily || []).slice(0, 14).map(d => `<li>${d.business_date} min=${d.min_effective_price}</li>`).join("") || "<li>无</li>"}</ul>`;
-    }
-
-    boot().catch(e => { document.getElementById("meta").textContent = String(e); });
-  </script>
+  <aside id="sku-drawer" class="sku-drawer" hidden></aside>
+  <script type="module" src="/web/board/board.js"></script>
 </body>
 </html>

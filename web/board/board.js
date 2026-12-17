@@ -1,0 +1,193 @@
+import { apiFetch } from "../shared/api.js";
+import { renderDataTable } from "../shared/components/data-table.js";
+import { renderFilterBar } from "../shared/components/filter-bar.js";
+import { renderInsightStrip } from "../shared/components/insight-strip.js";
+import { renderKpiStrip } from "../shared/components/kpi-strip.js";
+import { renderPagination } from "../shared/components/pagination.js";
+import { renderSkuCards } from "../shared/components/sku-cards.js";
+import { renderSkuDrawer } from "../shared/components/sku-drawer.js";
+import { renderStateBanner } from "../shared/components/state-banner.js";
+import { overviewQuery, readState, skusQuery, writeState } from "../shared/url-state.js";
+
+const state = readState();
+let overviewCache = null;
+let overviewKey = "";
+let detailCache = null;
+
+function applyHost() {
+  document.body.dataset.host = state.host || "app";
+}
+
+async function loadOverview(force = false) {
+  if (!state.projectId) return null;
+  const key = overviewQuery(state);
+  if (!force && overviewCache && overviewKey === key) return overviewCache;
+  overviewCache = await apiFetch("overview", `/api/projects/${state.projectId}/overview?${key}`);
+  overviewKey = key;
+  return overviewCache;
+}
+
+async function loadSkus() {
+  if (!state.projectId) return { skus: [], total: 0 };
+  return apiFetch("skus", `/api/projects/${state.projectId}/skus?${skusQuery(state)}`);
+}
+
+async function loadDetail(variantId, window = "30") {
+  detailCache = await apiFetch(
+    "detail",
+    `/api/projects/${state.projectId}/skus/${variantId}?window=${encodeURIComponent(window)}`
+  );
+  return detailCache;
+}
+
+function patch(partial) {
+  Object.assign(state, partial);
+  writeState(state);
+  refresh();
+}
+
+async function refresh() {
+  applyHost();
+  writeState(state);
+  const banner = document.getElementById("state-banner");
+  const kpiRoot = document.getElementById("kpi-strip");
+  const insightRoot = document.getElementById("insight-strip");
+  const filterRoot = document.getElementById("filter-bar");
+  const tableRoot = document.getElementById("table-root");
+  const cardsRoot = document.getElementById("sku-cards");
+  const pagerRoot = document.getElementById("pager");
+  const drawerRoot = document.getElementById("sku-drawer");
+
+  if (!state.projectId) {
+    renderStateBanner(banner, { status: "empty", message: "请选择项目" });
+    return;
+  }
+  renderStateBanner(banner, { status: "loading" });
+  try {
+    const [ov, sk] = await Promise.all([loadOverview(), loadSkus()]);
+    const fxBase = (ov.fx_meta && ov.fx_meta.base) || "USD";
+    document.getElementById("fx-meta").textContent = `FX ${ov.fx_meta?.source || ""} · ${ov.fx_meta?.as_of || ""} · ${fxBase}`;
+    renderKpiStrip(kpiRoot, {
+      kpi: ov.kpi,
+      active: state.kpi,
+      excluded: ov.excluded_anomaly_count,
+      fxBase,
+      onSelect: (kpi) => patch({ kpi, offset: 0 }),
+    });
+    renderInsightStrip(insightRoot, {
+      insight: ov.insight,
+      collapsed: state.insightCollapsed,
+      onToggle: (collapsed) => patch({ insightCollapsed: collapsed }),
+      onOpenVariant: (id) => openDrawer(id),
+    });
+    renderFilterBar(filterRoot, {
+      state,
+      facets: ov.facets,
+      onChange: (p) => patch(p),
+    });
+    if (!sk.skus.length) {
+      renderStateBanner(banner, { status: "empty", message: "无匹配 SKU" });
+    } else {
+      renderStateBanner(banner, { status: "ready" });
+    }
+    renderDataTable(tableRoot, {
+      skus: sk.skus,
+      display: state.display,
+      fxBase,
+      onOpen: openDrawer,
+    });
+    renderSkuCards(cardsRoot, {
+      skus: sk.skus,
+      display: state.display,
+      fxBase,
+      onOpen: openDrawer,
+    });
+    renderPagination(pagerRoot, {
+      total: sk.total,
+      limit: state.limit,
+      offset: state.offset,
+      onChange: (p) => patch(p),
+    });
+    if (state.variantId) await openDrawer(state.variantId, false);
+    else renderSkuDrawer(drawerRoot, { open: false });
+  } catch (e) {
+    if (e.name === "AbortError") return;
+    renderStateBanner(banner, {
+      status: "error",
+      message: e.message || String(e),
+      onRetry: () => refresh(),
+    });
+  }
+}
+
+async function openDrawer(variantId, setUrl = true) {
+  if (setUrl) {
+    state.variantId = variantId;
+    writeState(state);
+  }
+  const drawerRoot = document.getElementById("sku-drawer");
+  try {
+    const detail = await loadDetail(variantId, state._window || "30");
+    renderSkuDrawer(drawerRoot, {
+      open: true,
+      detail,
+      display: state.display,
+      onClose: () => {
+        state.variantId = "";
+        writeState(state);
+        renderSkuDrawer(drawerRoot, { open: false });
+      },
+      onWindow: async (w) => {
+        state._window = w;
+        const d = await loadDetail(variantId, w);
+        renderSkuDrawer(drawerRoot, {
+          open: true,
+          detail: d,
+          display: state.display,
+          onClose: () => {
+            state.variantId = "";
+            writeState(state);
+            renderSkuDrawer(drawerRoot, { open: false });
+          },
+          onWindow: (ww) => openDrawer(variantId) || ((state._window = ww), openDrawer(variantId)),
+        });
+      },
+    });
+  } catch (e) {
+    if (e.name !== "AbortError") console.error(e);
+  }
+}
+
+async function boot() {
+  applyHost();
+  const h = await apiFetch("health", "/api/health");
+  document.getElementById("display-name").textContent = h.display_name || "shop-intel";
+  const projects = (await apiFetch("projects", "/api/projects")).projects || [];
+  const sel = document.getElementById("project-select");
+  sel.replaceChildren();
+  for (const p of projects) {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = p.name;
+    if (p.id === state.projectId) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  if (!state.projectId && projects[0]) state.projectId = projects[0].id;
+  sel.value = state.projectId;
+  document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
+  sel.onchange = () => patch({ projectId: sel.value, offset: 0, variantId: "" });
+  document.getElementById("refresh").onclick = () => {
+    overviewCache = null;
+    refresh();
+  };
+  window.addEventListener("popstate", () => {
+    Object.assign(state, readState());
+    refresh();
+  });
+  await refresh();
+}
+
+boot().catch((e) => {
+  const banner = document.getElementById("state-banner");
+  renderStateBanner(banner, { status: "error", message: String(e), onRetry: () => location.reload() });
+});

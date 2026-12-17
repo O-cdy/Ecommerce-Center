@@ -84,6 +84,8 @@ class JobWorker:
         bday = scope.get("business_date") or business_date_today()
         errors: list[str] = []
         facts_written = 0
+        products_seen: set[str] = set()
+        variants_seen: set[str] = set()
         for site_id in site_ids:
             site = repo.get_site(site_id)
             if not site:
@@ -123,14 +125,30 @@ class JobWorker:
                     )
                     wrote += len(batch.facts)
                     facts_written += len(batch.facts)
+                    for fact in batch.facts:
+                        if getattr(fact, "handle", None):
+                            products_seen.add(f"{site_id}:{fact.handle}")
+                        vid = getattr(fact, "variant_id", None)
+                        if vid is not None:
+                            variants_seen.add(f"{site_id}:{vid}")
             if wrote == 0 and not any(site_id in e for e in errors):
                 errors.append(f"site {site_id} produced no facts")
 
+        seen_kwargs = {
+            "products_seen": len(products_seen),
+            "variants_seen": len(variants_seen),
+        }
         if errors:
             status = "partial" if facts_written > 0 else "失败"
-            repo.update_job(job["id"], status=status, reason="; ".join(errors)[:800], finished=True)
+            repo.update_job(
+                job["id"],
+                status=status,
+                reason="; ".join(errors)[:800],
+                finished=True,
+                **seen_kwargs,
+            )
         else:
-            repo.update_job(job["id"], status="成功", reason=None, finished=True)
+            repo.update_job(job["id"], status="成功", reason=None, finished=True, **seen_kwargs)
 
 
 worker = JobWorker()

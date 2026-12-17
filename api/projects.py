@@ -36,3 +36,25 @@ def get_project(project_id: str):
     if not p:
         raise HTTPException(404, "project not found")
     return p
+
+
+class ProjectPatch(BaseModel):
+    name: str | None = None
+    enabled: bool | None = None
+    base_currency: str | None = None
+    fx_mode: str | None = None
+
+
+@router.patch("/{project_id}")
+def patch_project(project_id: str, body: ProjectPatch):
+    repo = get_repo()
+    if not repo.get_project(project_id):
+        raise HTTPException(404, "project not found")
+    updated = repo.update_project(
+        project_id,
+        name=body.name,
+        enabled=body.enabled,
+        base_currency=body.base_currency,
+        fx_mode=body.fx_mode,
+    )
+    return {"ok": True, "project": updated}

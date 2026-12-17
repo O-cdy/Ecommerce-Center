@@ -4,55 +4,74 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>shop-intel</title>
+  <link rel="stylesheet" href="/web/shared/tokens.css" />
   <link rel="stylesheet" href="/web/shared/chrome.css" />
 </head>
-<body>
-  <header class="topbar" id="shell-topbar">
-    <div class="brand-block">
-      <strong class="brand-title" id="display-name">shop-intel</strong>
-      <span class="brand-sub" id="project-label">—</span>
-    </div>
-    <div class="chrome-seg">
-      <label>项目
-        <select id="project-select"></select>
-      </label>
-      <span class="seg-divider"></span>
-      <label>口径
-        <select id="fx-mode">
-          <option value="base">USD</option>
-          <option value="native">原币种</option>
-        </select>
-      </label>
-    </div>
-    <div class="topbar-actions">
-      <a class="icon-btn" href="/web/board/" title="看板">B</a>
-      <a class="icon-btn" href="/web/admin/" title="管理后台">A</a>
-    </div>
-  </header>
-  <main class="pane">
-    <p>选择项目后打开看板或管理后台。</p>
-    <p><a href="/web/board/">进入看板</a> · <a href="/web/admin/">进入管理后台</a></p>
-    <pre id="health" class="muted"></pre>
-  </main>
-  <script>
+<body class="shell-layout">
+  <aside class="shell-rail" id="shell-rail">
+    <button type="button" class="icon-btn" id="rail-toggle" title="折叠侧栏">☰</button>
+    <nav class="shell-nav">
+      <a href="#" id="nav-board" class="nav-item active">看板</a>
+      <a href="/web/admin/" id="nav-admin" class="nav-item">管理</a>
+    </nav>
+  </aside>
+  <div class="shell-main">
+    <header class="topbar" id="shell-topbar">
+      <div class="brand-block">
+        <strong class="brand-title" id="display-name">shop-intel</strong>
+        <span class="brand-sub" id="project-label">—</span>
+      </div>
+      <div class="chrome-seg">
+        <label>项目
+          <select id="project-select"></select>
+        </label>
+      </div>
+      <div class="topbar-actions">
+        <a class="icon-btn" id="open-export" href="#" title="外发视图">↗</a>
+      </div>
+    </header>
+    <iframe id="board-frame" class="board-frame" title="board" src="about:blank"></iframe>
+  </div>
+  <script type="module">
+    import { apiFetch } from "/web/shared/api.js";
+
+    const rail = document.getElementById("shell-rail");
+    document.getElementById("rail-toggle").onclick = () => {
+      rail.classList.toggle("collapsed");
+      document.body.classList.toggle("rail-collapsed");
+    };
+
     async function boot() {
-      const h = await fetch("/api/health").then(r => r.json());
+      const h = await apiFetch("health", "/api/health");
       document.getElementById("display-name").textContent = h.display_name || "shop-intel";
-      document.getElementById("health").textContent = JSON.stringify(h, null, 2);
-      const data = await fetch("/api/projects").then(r => r.json());
+      const data = await apiFetch("projects", "/api/projects");
       const sel = document.getElementById("project-select");
-      sel.innerHTML = (data.projects || []).map(p => `<option value="${p.id}">${p.name}</option>`).join("") || `<option value="">暂无项目</option>`;
+      sel.replaceChildren();
+      for (const p of data.projects || []) {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = p.name;
+        sel.appendChild(opt);
+      }
       const saved = localStorage.getItem("si_project_id");
       if (saved) sel.value = saved;
       function sync() {
-        localStorage.setItem("si_project_id", sel.value || "");
-        const opt = sel.selectedOptions[0];
-        document.getElementById("project-label").textContent = opt ? opt.textContent : "—";
+        const id = sel.value || "";
+        localStorage.setItem("si_project_id", id);
+        document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
+        const frame = document.getElementById("board-frame");
+        frame.src = id ? `/web/board/?project_id=${encodeURIComponent(id)}` : "about:blank";
+        document.getElementById("nav-board").href = id ? `/web/board/?project_id=${encodeURIComponent(id)}` : "/web/board/";
+        document.getElementById("open-export").href = id
+          ? `/web/board/?project_id=${encodeURIComponent(id)}&host=export`
+          : "/web/board/?host=export";
       }
       sel.addEventListener("change", sync);
       sync();
     }
-    boot().catch(e => { document.getElementById("health").textContent = String(e); });
+    boot().catch((e) => {
+      document.getElementById("project-label").textContent = String(e);
+    });
   </script>
 </body>
 </html>

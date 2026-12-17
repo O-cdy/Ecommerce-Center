@@ -102,6 +102,47 @@ def batch_add(project_id: str, body: BatchIn):
     return {"ok": True, "sites": created}
 
 
+class SitePatch(BaseModel):
+    brand: str | None = None
+    region: str | None = None
+    form: str | None = None
+    currency: str | None = None
+    enabled: bool | None = None
+    base_url: str | None = None
+
+
+@router.patch("/{site_id}")
+def patch_site(project_id: str, site_id: str, body: SitePatch):
+    repo = get_repo()
+    site = repo.get_site(site_id)
+    if not site or site["project_id"] != project_id:
+        raise HTTPException(404, "site not found")
+    base = normalize_base_url(body.base_url) if body.base_url else site["base_url"]
+    repo.upsert_site(
+        site_id=site_id,
+        project_id=project_id,
+        brand=body.brand if body.brand is not None else site["brand"],
+        base_url=base,
+        region=body.region if body.region is not None else site.get("region"),
+        form=body.form if body.form is not None else site.get("form") or "独立域",
+        currency=body.currency if body.currency is not None else site.get("currency"),
+        enabled=body.enabled if body.enabled is not None else bool(site.get("enabled")),
+    )
+    return {"ok": True, "site": repo.get_site(site_id)}
+
+
+@router.delete("/{site_id}")
+def remove_site(project_id: str, site_id: str):
+    repo = get_repo()
+    site = repo.get_site(site_id)
+    if not site or site["project_id"] != project_id:
+        raise HTTPException(404, "site not found")
+    ok = repo.delete_site(site_id)
+    if not ok:
+        raise HTTPException(404, "site not found")
+    return {"ok": True}
+
+
 @router.post("/{site_id}/probe")
 def probe_site(project_id: str, site_id: str):
     repo = get_repo()

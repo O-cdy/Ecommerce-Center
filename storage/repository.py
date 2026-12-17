@@ -45,6 +45,91 @@ class Repository:
         row = self.conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
         return dict(row) if row else None
 
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        name: str | None = None,
+        enabled: bool | None = None,
+        base_currency: str | None = None,
+        fx_mode: str | None = None,
+    ) -> dict[str, Any] | None:
+        cur = self.get_project(project_id)
+        if not cur:
+            return None
+        now = _utc_now()
+        self.conn.execute(
+            """
+            UPDATE projects SET
+              name=?,
+              enabled=?,
+              base_currency=?,
+              fx_mode=?,
+              updated_at=?
+            WHERE id=?
+            """,
+            (
+                name if name is not None else cur["name"],
+                (1 if enabled else 0) if enabled is not None else cur["enabled"],
+                base_currency if base_currency is not None else cur["base_currency"],
+                fx_mode if fx_mode is not None else cur["fx_mode"],
+                now,
+                project_id,
+            ),
+        )
+        return self.get_project(project_id)
+
+    def insert_fx_snapshot(
+        self,
+        *,
+        version: str,
+        base_currency: str,
+        rates: dict[str, Any],
+        source: str,
+        as_of_date: str | None = None,
+    ) -> int:
+        now = _utc_now()
+        cur = self.conn.execute(
+            """
+            INSERT INTO fx_rates(version, base_currency, rates_json, source, as_of_date, created_at)
+            VALUES(?,?,?,?,?,?)
+            """,
+            (
+                version,
+                base_currency.upper(),
+                json.dumps(rates, ensure_ascii=False),
+                source,
+                as_of_date,
+                now,
+            ),
+        )
+        return int(cur.lastrowid)
+
+    def get_latest_fx(
+        self,
+        *,
+        source: str | None = None,
+        base_currency: str | None = None,
+    ) -> dict[str, Any] | None:
+        clauses = ["1=1"]
+        args: list[Any] = []
+        if source:
+            clauses.append("source=?")
+            args.append(source)
+        if base_currency:
+            clauses.append("base_currency=?")
+            args.append(base_currency.upper())
+        sql = f"SELECT * FROM fx_rates WHERE {' AND '.join(clauses)} ORDER BY created_at DESC, id DESC LIMIT 1"
+        row = self.conn.execute(sql, args).fetchone()
+        return dict(row) if row else None
+
+    def list_fx_snapshots(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM fx_rates ORDER BY created_at DESC, id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
     def upsert_site(
         self,
         *,
@@ -208,7 +293,17 @@ class Repository:
         )
         return jid
 
-    def update_job(self, job_id: str, *, status: str, reason: str | None = None, started: bool = False, finished: bool = False) -> None:
+    def update_job(
+        self,
+        job_id: str,
+        *,
+        status: str,
+        reason: str | None = None,
+        started: bool = False,
+        finished: bool = False,
+        products_seen: int | None = None,
+        variants_seen: int | None = None,
+    ) -> None:
         now = _utc_now()
         fields = ["status=?", "updated_at=?"]
         args: list[Any] = [status, now]
@@ -221,6 +316,12 @@ class Repository:
         if finished:
             fields.append("finished_at=?")
             args.append(now)
+        if products_seen is not None:
+            fields.append("products_seen=?")
+            args.append(int(products_seen))
+        if variants_seen is not None:
+            fields.append("variants_seen=?")
+            args.append(int(variants_seen))
         args.append(job_id)
         self.conn.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id=?", args)
 

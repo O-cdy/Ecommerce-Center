@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+ALLOWED_SORT = frozenset({"price", "delta", "discount", "updated_at", "first_seen_at"})
+ALLOWED_ORDER = frozenset({"asc", "desc"})
+ALLOWED_KPI = frozenset({"down", "up", "promo", "oos", "new"})
+ALLOWED_LIMIT = frozenset({50, 100, 200})
+ALLOWED_WINDOW = frozenset({"7", "30", "90", "all"})
+ALLOWED_DISPLAY = frozenset({"native", "base"})
+
+
+@dataclass
+class QueryFilter:
+    days: int | None = 7
+    brands: list[str] = field(default_factory=list)
+    site_ids: list[str] = field(default_factory=list)
+    price_min_base: float | None = None
+    price_max_base: float | None = None
+    q: str | None = None
+    promo: bool | None = None
+    available: bool | None = None
+    ever_available: bool | None = None
+    kpi: str | None = None
+    sort: str = "updated_at"
+    order: str = "desc"
+    limit: int = 50
+    offset: int = 0
+    display_mode: str = "native"
+    window: str = "30"
+
+    def normalized(self) -> "QueryFilter":
+        sort = self.sort if self.sort in ALLOWED_SORT else "updated_at"
+        order = self.order if self.order in ALLOWED_ORDER else "desc"
+        limit = self.limit if self.limit in ALLOWED_LIMIT else 50
+        offset = max(0, int(self.offset or 0))
+        kpi = self.kpi if self.kpi in ALLOWED_KPI else None
+        display = self.display_mode if self.display_mode in ALLOWED_DISPLAY else "native"
+        window = self.window if self.window in ALLOWED_WINDOW else "30"
+        days = self.days
+        if days is not None and days < 0:
+            days = None
+        return QueryFilter(
+            days=days,
+            brands=[b for b in (self.brands or []) if b],
+            site_ids=[s for s in (self.site_ids or []) if s],
+            price_min_base=self.price_min_base,
+            price_max_base=self.price_max_base,
+            q=(self.q or "").strip() or None,
+            promo=self.promo,
+            available=self.available,
+            ever_available=self.ever_available,
+            kpi=kpi,
+            sort=sort,
+            order=order,
+            limit=limit,
+            offset=offset,
+            display_mode=display,
+            window=window,
+        )

@@ -1,0 +1,59 @@
+/* shop-intel layout tokens — product-local only, no cross-product imports */
+:root {
+  --si-ink: #18212c;
+  --si-muted: #5f6b7a;
+  --si-line: #d5dde8;
+  --si-line-strong: #b8c3d2;
+  --si-soft: #eef3f9;
+  --si-paper: #f5f8fc;
+  --si-surface: #ffffff;
+  --si-accent: #2f6fed;
+  --si-accent-soft: #e8f0ff;
+  --si-ok: #15803d;
+  --si-ok-soft: #ecfdf3;
+  --si-warn: #b45309;
+  --si-warn-soft: #fff7ed;
+  --si-bad: #b91c1c;
+  --si-bad-soft: #fef2f2;
+  --si-info: #1d4ed8;
+  --si-info-soft: #eff6ff;
+  --si-reserve: #8a6a12;
+  --si-reserve-soft: #fff8e8;
+  --si-reserve-line: #e2c56a;
+  --si-shell: #f3edff;
+  --si-shell-line: #cbb7f5;
+  --si-board: #eaf4ff;
+  --si-board-line: #9ec5f1;
+  --si-admin: #eaf7ee;
+  --si-admin-line: #9ed0ab;
+  --si-platform: #101820;
+  --si-platform-ink: #e8eef6;
+  --si-platform-muted: #93a0b0;
+  --si-platform-on: #243348;
+  --si-shadow: 0 8px 24px rgba(24, 33, 44, 0.08);
+  --si-radius-sm: 8px;
+  --si-radius-md: 10px;
+  --si-radius-lg: 12px;
+  --si-font: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --si-mono: Consolas, "Courier New", monospace;
+  --si-rail-expanded: 220px;
+  --si-rail-collapsed: 56px;
+  --si-drawer: 520px;
+  --si-control: 44px;
+
+  /* product chrome — 56px single-row topbar */
+  --si-topbar-h: 56px;
+  --si-topbar-pad-y: 8px;
+  --si-topbar-pad-x: 16px;
+  --si-topbar-gap: 12px;
+  --si-topbar-bg: #ffffff;
+  --si-topbar-border: #e2e8f0;
+  --si-title-size: 16px;
+  --si-title-weight: 650;
+  --si-subtitle-size: 12px;
+  --si-seg-bg: #e8eef6;
+  --si-seg-radius: 8px;
+  --si-icon-btn-size: 32px;
+  --si-icon-btn-radius: 10px;
+  --si-icon-btn-border: #e2e8f0;
+}

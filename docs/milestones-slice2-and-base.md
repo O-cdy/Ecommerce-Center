@@ -2,9 +2,12 @@
 
 ## 切片 2（触发：阶段 3 Acceptance Gate 通过）
 
-- 高保真对齐 `docs/layout/phase1-wireframes.html` 与 `tokens.css`
-- Frankfurter 每日汇率 + 仓库内版本化兜底表
-- 筛选 / KPI / 趋势完整化；看板列表分页（避免一次渲染数千行）
+- [x] 高保真对齐 `docs/layout/phase1-wireframes.html` 与 `tokens.css`（运行态 `web/shared/tokens.css`）
+- [x] Frankfurter 每日汇率 + 仓库内版本化兜底表（`fx/` + scheduler 日更）
+- [x] 筛选 / KPI / 趋势完整化；看板列表分页（`analytics/` + Board ES 组件）
+- [x] Admin 四 Tab（项目 / 站点 / 汇率 / 任务 seen）
+- [x] `accept_browser` 扩面 + 测试三件套正式库指纹不变
+- 计划落盘：`docs/plans/2026-12-17-slice2-board-fx-analytics.md`
 
 ## 底座回写（触发：真站闭环稳定 ≥1 个完整业务日）
 

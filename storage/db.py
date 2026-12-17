@@ -11,6 +11,8 @@ _COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
     ("variant_daily", "compare_at_price", "INTEGER"),
     ("variant_events", "prev_price", "INTEGER"),
     ("sites", "probe_method", "TEXT"),
+    ("jobs", "products_seen", "INTEGER"),
+    ("jobs", "variants_seen", "INTEGER"),
 ]
 
 

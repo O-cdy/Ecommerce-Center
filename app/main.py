@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from api import board, jobs, projects, sites
+from api import board, fx, jobs, projects, sites
 from app.paths import ROOT, ensure_data_dirs
 from app.scheduler import scheduler
 from app.worker import worker
@@ -44,6 +44,7 @@ app.include_router(projects.router)
 app.include_router(sites.router)
 app.include_router(jobs.router)
 app.include_router(board.router)
+app.include_router(fx.router)
 
 web_root = ROOT / "web"
 

@@ -1,5 +1,11 @@
 # 开发变更
 
+## 2026-12-17T12:50:51Z
+
+切片 2 落地：`fx/`（Frankfurter/local/manual + `/api/fx` + 日切 sync）、`analytics/`（PricingPolicy + overview/skus/detail + 原币 delta + Disjunctive KPI）、jobs seen 迁移、Admin 四 Tab、Board/Shell ES 组件（URL/Abort/export）。pytest 52；smoke + accept×2 均 `PROD_DB_UNCHANGED`。底座未改。
+
+测试清单：pytest/smoke/accept×2 已过；正式 `ess` 目视（异常角标/基准币排序/抽屉/Admin/seen）待本机正式服务点验。
+
 ## 2026-12-17T12:10:00Z
 
 切片 1 彻底收口：smoke/accept 默认临时库零污染；accept 去掉 UI 硬编码等待；`delete_site` 外键安全删除；正式库重建后经 API 四品牌全量采集（Jackery/Anker/EcoFlow/BLUETTI），Anker 占位价原样入库。
