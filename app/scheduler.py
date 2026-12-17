@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.paths import get_db_path, ensure_data_dirs
+from app.site_order import interleave_by_brand
 from storage.db import connect, init_db
 from storage.repository import Repository
 
@@ -76,11 +77,12 @@ class DailyScheduler:
             sites = [s for s in repo.list_sites(p["id"]) if s.get("enabled") and s.get("probe_status") == "pass"]
             if not sites:
                 continue
+            ordered = interleave_by_brand(sites)
             repo.create_job(
                 project_id=p["id"],
                 data_type="price",
                 status="queued",
-                scope={"site_ids": [s["id"] for s in sites], "trigger": "daily"},
+                scope={"site_ids": [s["id"] for s in ordered], "trigger": "daily"},
             )
         self.last_enqueued = datetime.now(SHANGHAI).isoformat()
         self.next_run = self._compute_next_run().isoformat()

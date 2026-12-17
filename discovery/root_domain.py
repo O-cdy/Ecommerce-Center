@@ -27,9 +27,50 @@ REGION_CURRENCY = {
     "eu": ("EU", "EUR"),
     "de": ("DE", "EUR"),
     "fr": ("FR", "EUR"),
+    "es": ("ES", "EUR"),
+    "it": ("IT", "EUR"),
+    "ie": ("IE", "EUR"),
+    "nl": ("NL", "EUR"),
     "jp": ("JP", "JPY"),
     "ca": ("CA", "CAD"),
     "au": ("AU", "AUD"),
+    "kr": ("KR", "KRW"),
+    "br": ("BR", "BRL"),
+    "cl": ("CL", "CLP"),
+    "mx": ("MX", "MXN"),
+    "ng": ("NG", "NGN"),
+    "sa": ("SA", "SAR"),
+    "ph": ("PH", "PHP"),
+    "za": ("ZA", "ZAR"),
+    "sg": ("SG", "SGD"),
+    "nz": ("NZ", "NZD"),
+    "hk": ("HK", "HKD"),
+    "cn": ("CN", "CNY"),
+}
+
+CCTLD_REGION = {
+    "co.uk": ("UK", "GBP"),
+    "com.au": ("AU", "AUD"),
+    "com.br": ("BR", "BRL"),
+    "co.jp": ("JP", "JPY"),
+    "com.mx": ("MX", "MXN"),
+    "uk": ("UK", "GBP"),
+    "au": ("AU", "AUD"),
+    "jp": ("JP", "JPY"),
+    "eu": ("EU", "EUR"),
+    "ca": ("CA", "CAD"),
+    "de": ("DE", "EUR"),
+    "fr": ("FR", "EUR"),
+    "es": ("ES", "EUR"),
+    "it": ("IT", "EUR"),
+    "br": ("BR", "BRL"),
+    "cl": ("CL", "CLP"),
+    "mx": ("MX", "MXN"),
+    "kr": ("KR", "KRW"),
+    "ng": ("NG", "NGN"),
+    "sa": ("SA", "SAR"),
+    "ph": ("PH", "PHP"),
+    "za": ("ZA", "ZAR"),
 }
 
 
@@ -52,7 +93,6 @@ def normalize_base_url(url: str) -> str:
     if not parsed.netloc:
         raise ValueError(f"invalid base_url: {url}")
     path = parsed.path.rstrip("/")
-    # keep path prefix; drop query/fragment
     return f"{parsed.scheme}://{parsed.netloc}{path}"
 
 
@@ -65,6 +105,14 @@ def _region_from_token(token: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _region_from_host(host: str) -> tuple[str | None, str | None]:
+    h = host.lower()
+    for tld, pair in sorted(CCTLD_REGION.items(), key=lambda x: -len(x[0])):
+        if h.endswith("." + tld) or h == tld:
+            return pair
+    return None, None
+
+
 def _classify(root_host: str, url: str) -> SiteCandidate | None:
     try:
         base = normalize_base_url(url)
@@ -74,17 +122,9 @@ def _classify(root_host: str, url: str) -> SiteCandidate | None:
     host = parsed.netloc.lower()
     path = parsed.path.strip("/")
     root = root_host.lower().lstrip(".")
-    if host == root or host.endswith("." + root) or root.endswith(host):
-        pass
-    elif root.split(".", 1)[-1] in host:
-        pass
-    else:
-        # independent regional domain still allowed if discovered via hreflang
-        pass
 
     region = None
     currency = None
-    # Path prefix wins over www./shop. hostnames (e.g. www.example.com/de → 子路径).
     if path:
         form = "子路径"
         first = path.split("/")[0]
@@ -98,6 +138,8 @@ def _classify(root_host: str, url: str) -> SiteCandidate | None:
         parts = host.split(".")
         if len(parts) > 2:
             region, currency = _region_from_token(parts[0])
+        if not region:
+            region, currency = _region_from_host(host)
 
     return SiteCandidate(url=base, form=form, region=region, currency=currency)
 
@@ -109,10 +151,7 @@ def discover_sites(
     html: str | None = None,
     fetch: FetchFn | None = None,
 ) -> list[SiteCandidate]:
-    """Discover multi-form sites from homepage hreflang / region links.
-
-    Prefer parsing provided html; optionally fetch https://{root}/ via fetch callback.
-    """
+    """Discover multi-form sites from homepage hreflang / region links."""
     root = root_domain.strip().lower().replace("https://", "").replace("http://", "").strip("/")
     root_host = root.split("/")[0]
     if html is None:
@@ -154,12 +193,12 @@ def discover_sites(
                 continue
             add(href, hreflang=lang)
 
-    # light region path hints on same host
     for href in REGION_LINK_RE.findall(html or ""):
-        if href.startswith("/") and re.match(r"^/[a-z]{2}(/|$)", href, re.I):
+        if href.startswith("http://") or href.startswith("https://"):
+            add(href)
+        elif href.startswith("/") and re.match(r"^/[a-z]{2}(/|$)", href, re.I):
             add(href)
 
-    # always include apex as candidate
     add(f"https://{root_host}/")
-    # stable order
+    _ = brand
     return sorted(found.values(), key=lambda c: (c.form, c.url))

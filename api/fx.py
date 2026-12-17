@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from analytics.cache import invalidate
 from api.deps import get_repo
 from fx.service import FxService
 
@@ -46,6 +47,7 @@ def sync_fx(base: str = "USD"):
     repo = get_repo()
     svc = FxService(repo)
     snap = svc.sync_daily(base=base)
+    invalidate()
     return {
         "ok": True,
         "base": snap.base,
@@ -66,6 +68,7 @@ def put_manual_fx(project_id: str, body: ManualFxIn):
         snap = svc.put_manual(project_id, body.rates, as_of=body.as_of)
     except Exception as e:
         raise HTTPException(400, str(e)) from e
+    invalidate(project_id)
     return {
         "ok": True,
         "base": snap.base,

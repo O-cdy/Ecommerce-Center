@@ -273,7 +273,17 @@ async function boot() {
   if (!state.projectId && projects[0]) state.projectId = projects[0].id;
   sel.value = state.projectId;
   document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
-  sel.onchange = () => patch({ projectId: sel.value, offset: 0, variantId: "" });
+  sel.onchange = () => {
+    patch({ projectId: sel.value, offset: 0, variantId: "" });
+    syncHopLinks();
+  };
+  function syncHopLinks() {
+    const a = document.getElementById("hop-admin");
+    if (!a) return;
+    const pid = state.projectId || "";
+    a.href = pid ? `/web/admin/?project_id=${encodeURIComponent(pid)}` : "/web/admin/";
+  }
+  syncHopLinks();
   document.getElementById("refresh").onclick = () => {
     overviewCache = null;
     refresh();

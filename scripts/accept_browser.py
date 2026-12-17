@@ -165,14 +165,32 @@ def main() -> int:
             expect(page.locator("#project-select")).to_have_value(args.project)
 
             page.locator('button[data-tab="sites"]').click()
-            expect(page.locator("#ns-brand")).to_be_visible()
-            page.fill("#ns-brand", "FixtureUS")
-            page.fill("#ns-url", f"http://127.0.0.1:{fixture_port}")
-            page.get_by_role("button", name="添加").click()
+            # Progressive workbench: compact quickbar + dense table (not form-first)
+            expect(page.locator(".sites-quickbar")).to_be_visible()
+            expect(page.locator(".sites-table-wrap")).to_be_visible()
+            # Manual add via drawer
+            page.get_by_role("button", name="+ 批量粘贴 / 手工添加").click()
+            expect(page.locator(".sites-drawer")).to_be_visible()
+            page.get_by_role("button", name="手工单站").click()
+            page.locator("#wb-man-brand").fill("FixtureUS")
+            page.locator("#wb-man-url").fill(f"http://127.0.0.1:{fixture_port}")
+            page.locator(".sites-drawer").get_by_role("button", name="添加").click()
+            expect(page.locator(".sites-dense-table")).to_contain_text("FixtureUS", timeout=15000)
             probe_btn = page.get_by_role("button", name="探测").first
             expect(probe_btn).to_be_visible()
             probe_btn.click()
             expect(page.locator(".pill.ok").first).to_be_visible(timeout=30000)
+            # Segment filter clears selection: select row then switch filter
+            page.locator(".sites-dense-table tbody input[type=checkbox]").first.check()
+            page.locator(".sites-seg").get_by_role("button", name="pass").click()
+            selected_after = page.evaluate(
+                "() => document.querySelectorAll('.sites-dense-table tbody input[type=checkbox]:checked').length"
+            )
+            if selected_after != 0:
+                errors.append(f"filter switch did not clear selection: {selected_after}")
+            # Board ↔ Admin hop preserves project_id
+            hop = page.locator("#hop-board")
+            expect(hop).to_have_attribute("href", re.compile(rf"project_id={re.escape(args.project)}"))
 
             page.locator('button[data-tab="fx"]').click()
             expect(page.get_by_role("button", name="同步 Frankfurter")).to_be_visible()

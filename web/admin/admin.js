@@ -1,9 +1,10 @@
 import { apiFetch } from "../shared/api.js";
 import { clear, el } from "../shared/dom.js";
+import { renderSitesWorkbench } from "./sites-workbench.js";
 
 const state = {
   tab: "projects",
-  projectId: localStorage.getItem("si_project_id") || "",
+  projectId: new URLSearchParams(location.search).get("project_id") || localStorage.getItem("si_project_id") || "",
 };
 
 function flash(msg, bad = true) {
@@ -118,73 +119,11 @@ async function renderSites(panel) {
     panel.appendChild(el("div", { className: "muted", text: "先选择项目" }));
     return;
   }
-  const data = await api(`/api/projects/${state.projectId}/sites`);
-  const list = el("div", { className: "grid" });
-  for (const s of data.sites || []) {
-    list.appendChild(
-      el("div", { className: "card" }, [
-        el("div", {}, [
-          el("strong", { text: s.brand }),
-          el("span", { className: "muted", text: ` · ${s.base_url}` }),
-          el("span", { className: "pill" + (s.enabled ? " ok" : ""), text: s.probe_status || "—" }),
-        ]),
-        el("div", { className: "row-actions" }, [
-          el("button", {
-            type: "button",
-            className: "btn wide",
-            text: s.enabled ? "停用" : "启用",
-            onClick: async () => {
-              await api(`/api/projects/${state.projectId}/sites/${s.id}`, {
-                method: "PATCH",
-                body: JSON.stringify({ enabled: !s.enabled }),
-              });
-              render();
-            },
-          }),
-          el("button", {
-            type: "button",
-            className: "btn wide",
-            text: "探测",
-            onClick: async () => {
-              await api(`/api/projects/${state.projectId}/sites/${s.id}/probe`, { method: "POST" });
-              render();
-            },
-          }),
-          el("button", {
-            type: "button",
-            className: "btn wide",
-            text: "删除",
-            onClick: async () => {
-              if (!confirm("确认删除站点及其数据？")) return;
-              await api(`/api/projects/${state.projectId}/sites/${s.id}`, { method: "DELETE" });
-              render();
-            },
-          }),
-        ]),
-      ])
-    );
-  }
-  const add = el("div", { className: "card" }, [
-    el("strong", { text: "添加站点" }),
-    field("品牌", el("input", { id: "ns-brand" })),
-    field("URL", el("input", { id: "ns-url" })),
-    el("button", {
-      type: "button",
-      className: "btn primary wide",
-      text: "添加",
-      onClick: async () => {
-        await api(`/api/projects/${state.projectId}/sites`, {
-          method: "POST",
-          body: JSON.stringify({
-            brand: document.getElementById("ns-brand").value.trim(),
-            base_url: document.getElementById("ns-url").value.trim(),
-          }),
-        });
-        render();
-      },
-    }),
-  ]);
-  panel.append(list, add);
+  renderSitesWorkbench(panel, {
+    projectId: state.projectId,
+    api,
+    flash,
+  });
 }
 
 async function renderFx(panel) {
@@ -331,6 +270,19 @@ async function refreshProjectSelect() {
   if (!state.projectId && data.projects?.[0]) state.projectId = data.projects[0].id;
   sel.value = state.projectId;
   syncProjectLabel();
+  syncHopLinks();
+}
+
+function syncHopLinks() {
+  const pid = state.projectId || "";
+  const board = document.getElementById("hop-board");
+  if (board) {
+    board.href = pid ? `/web/board/?project_id=${encodeURIComponent(pid)}` : "/web/board/";
+  }
+  const qs = pid ? `?project_id=${encodeURIComponent(pid)}` : "";
+  if (location.search !== qs && (pid || location.search)) {
+    history.replaceState(null, "", `/web/admin/${qs}`);
+  }
 }
 
 async function boot() {
@@ -341,9 +293,11 @@ async function boot() {
     state.projectId = sel.value;
     localStorage.setItem("si_project_id", state.projectId);
     syncProjectLabel();
+    syncHopLinks();
     render();
   };
   await refreshProjectSelect();
+  syncHopLinks();
   setTabs();
   await render();
 }

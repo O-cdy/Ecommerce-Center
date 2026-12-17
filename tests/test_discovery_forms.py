@@ -32,3 +32,32 @@ def test_discover_subdomain_and_path():
     de = next(c for c in cands if c.url.endswith("/de"))
     assert de.region == "DE"
     assert de.currency == "EUR"
+
+
+CCTLD_HTML = """
+<html><head>
+<link rel="alternate" hreflang="en-GB" href="https://www.bluettipower.co.uk/" />
+<link rel="alternate" hreflang="en-CA" href="https://www.bluettipower.ca/" />
+<link rel="alternate" hreflang="en-EU" href="https://www.bluettipower.eu/" />
+<link rel="alternate" hreflang="ja-JP" href="https://www.bluetti.jp/" />
+</head>
+<body>
+<a href="https://de.bluettipower.eu/">DE</a>
+</body></html>
+"""
+
+
+def test_discover_hreflang_cctld_and_absolute_links():
+    cands = discover_sites("bluettipower.com", brand="BLUETTI", html=CCTLD_HTML)
+    urls = {c.url for c in cands}
+    assert "https://www.bluettipower.co.uk" in urls
+    assert "https://www.bluettipower.ca" in urls
+    assert "https://www.bluettipower.eu" in urls
+    assert "https://www.bluetti.jp" in urls
+    assert "https://de.bluettipower.eu" in urls
+    uk = next(c for c in cands if c.url.endswith("bluettipower.co.uk"))
+    assert uk.region == "UK"
+    assert uk.currency == "GBP"
+    jp = next(c for c in cands if "bluetti.jp" in c.url)
+    assert jp.region == "JP"
+    assert jp.form == "独立域"

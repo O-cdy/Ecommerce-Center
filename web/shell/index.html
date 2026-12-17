@@ -65,6 +65,7 @@
         const frame = document.getElementById("board-frame");
         frame.src = id ? `/web/board/?project_id=${encodeURIComponent(id)}` : "about:blank";
         document.getElementById("nav-board").href = id ? `/web/board/?project_id=${encodeURIComponent(id)}` : "/web/board/";
+        document.getElementById("nav-admin").href = id ? `/web/admin/?project_id=${encodeURIComponent(id)}` : "/web/admin/";
         document.getElementById("open-export").href = id
           ? `/web/board/?project_id=${encodeURIComponent(id)}&host=export`
           : "/web/board/?host=export";

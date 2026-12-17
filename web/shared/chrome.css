@@ -146,3 +146,47 @@ body[data-host="export"] {
   body:not(.shell-layout) .table-host { flex: 1; min-height: 0; overflow: auto; }
   .shell-layout { height: 100vh; overflow: hidden; min-height: 0; }
 }
+
+/* Admin sites workbench — dense table owns the viewport */
+.sites-workbench {
+  display: flex; flex-direction: column; gap: 8px;
+  min-height: calc(100vh - 140px);
+}
+.sites-quickbar {
+  height: 48px; flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 0 4px; background: var(--si-surface); border: 1px solid var(--si-line);
+  border-radius: 8px;
+}
+.sites-quickbar input {
+  height: 32px; padding: 0 10px; border: 1px solid var(--si-line); border-radius: 8px;
+  font: inherit; min-width: 0; flex: 1;
+}
+.sites-seg { flex: none; flex-wrap: wrap; }
+.sites-table-wrap {
+  flex: 1 1 auto; min-height: 0; overflow: auto;
+  border: 1px solid var(--si-line); border-radius: 8px; background: var(--si-surface);
+  /* Target ≥75% of workbench height for the table region */
+  min-height: max(320px, 75vh);
+}
+.sites-dense-table th, .sites-dense-table td { padding: 6px 8px; font-size: 12px; }
+.sites-dense-table .url-cell { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sites-dense-table .row-actions.tight { flex-wrap: nowrap; gap: 4px; margin: 0; }
+.sites-sticky-bar {
+  flex: none; position: sticky; bottom: 0; z-index: 5;
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 8px 10px; background: var(--si-surface); border: 1px solid var(--si-line);
+  border-radius: 8px; box-shadow: 0 -4px 12px rgba(0,0,0,.04);
+}
+.discover-panel { flex: none; max-height: 280px; overflow: auto; }
+.discover-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.cand-list { display: grid; gap: 4px; }
+.cand-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.drawer-overlay {
+  position: fixed; inset: 0; background: rgba(0,0,0,.28); z-index: 50;
+  display: flex; justify-content: flex-end;
+}
+.sites-drawer {
+  width: min(420px, 100vw); height: 100%; background: var(--si-surface);
+  border-left: 1px solid var(--si-line); padding: 16px; overflow: auto;
+  box-shadow: var(--si-shadow);
+}

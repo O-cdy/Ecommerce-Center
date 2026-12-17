@@ -13,6 +13,7 @@ _COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
     ("sites", "probe_method", "TEXT"),
     ("jobs", "products_seen", "INTEGER"),
     ("jobs", "variants_seen", "INTEGER"),
+    ("jobs", "progress_json", "TEXT"),
 ]
 
 
@@ -43,6 +44,12 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_variants_product ON variants(product_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_daily_variant_cur_date ON variant_daily(variant_id, currency, business_date)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_latest_variant ON variant_latest(variant_id)"
+    )
 
 
 def init_db(conn: sqlite3.Connection) -> None:

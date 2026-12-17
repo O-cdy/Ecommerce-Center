@@ -1,5 +1,9 @@
 # 开发变更
 
+## 2026-12-17T13:55:00Z
+
+Admin 49 站纳管收口（M1–M5）：discovery hreflang/ccTLD；FX `resolve_for_project` 逐币种 `manual→frankfurter→local`；`batch-action` + `probe` job + Round-Robin + `progress_json`；Admin 48px 快捷栏 + 高密度表 + 抽屉入站；Board `<optgroup>` 级联 + `project_id` 互跳；analytics `WITH fx(rate_to_base, rate_to_usd)` + 20k bench P95≤250ms；`onboard_ess_sites.py` 默认只探非 pass。验收：pytest 58；smoke + accept×2 `PROD_DB_UNCHANGED`；正式 ess **49 pass/enabled · 20332 变体**；overview≈96ms / skus≈231ms；scheduler `next_run=2026-12-18T06:00+08:00`。upsert 幂等保留既有 enabled/probe。
+
 ## 2026-12-17T13:20:00Z
 
 切片 2 收口修复：去掉占位价 `^9+$` 误杀；缺汇率安全降级；抽屉上下条跨页 + 键盘守卫；趋势图三态；排序异常垫底稳定破平；768 表卡互斥；站点可读名；Admin 汇率表；Shell `?project_id=`。pytest 53；smoke + accept×2 OK；正式 ess overview `excluded_anomaly_count=13`（4 站 / 2466 变体），未污染正式库。

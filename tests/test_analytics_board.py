@@ -224,6 +224,24 @@ def test_cte_price_base_matches_convert(tmp_path):
     conn.close()
 
 
+def test_placeholder_uses_rate_to_usd_when_base_jpy(tmp_path):
+    """Switching base_currency=JPY must not mis-kill / mis-pass USD placeholders."""
+    conn, repo, *_ = _seed(tmp_path)
+    repo.update_project("p1", base_currency="JPY")
+    # Re-sync so frankfurter base=JPY exists if provider supports; else resolve still works via USD snap + convert
+    FxService(repo, frankfurter=FrankfurterProvider(opener=lambda u, t: FIXTURE.read_bytes())).sync_daily("USD")
+    svc = BoardQueryService(repo)
+    sk = svc.skus("p1", QueryFilter(days=30, q="Placeholder"))
+    assert sk["skus"], "placeholder row missing"
+    row = sk["skus"][0]
+    assert "placeholder_price" in (row.get("anomaly_flags") or [])
+    # Normal USD retail must survive under JPY base
+    sk2 = svc.skus("p1", QueryFilter(days=30, q="Normal"))
+    normal = sk2["skus"][0]
+    assert not normal.get("anomaly_flags")
+    conn.close()
+
+
 def test_jobs_seen_migration(tmp_path):
     db = tmp_path / "old.sqlite3"
     conn = connect(db)

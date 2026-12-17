@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+from app.site_order import interleave_by_brand
+from storage.db import connect, init_db
+from storage.repository import Repository
+
+
+def test_interleave_by_brand_round_robin():
+    sites = [
+        {"id": "a1", "brand": "Anker"},
+        {"id": "a2", "brand": "Anker"},
+        {"id": "b1", "brand": "BLUETTI"},
+        {"id": "e1", "brand": "EcoFlow"},
+        {"id": "b2", "brand": "BLUETTI"},
+    ]
+    out = interleave_by_brand(sites)
+    brands = [s["brand"] for s in out]
+    # first three should be one of each brand in encounter order Anker, BLUETTI, EcoFlow
+    assert brands[:3] == ["Anker", "BLUETTI", "EcoFlow"]
+    assert brands[3:] == ["Anker", "BLUETTI"]
+
+
+def test_batch_enable_skips_non_pass(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.paths import ensure_data_dirs, get_db_path
+    import os
+
+    os.environ["SHOP_INTEL_DB_PATH"] = str(tmp_path / "t.sqlite3")
+    os.environ["SHOP_INTEL_RAW_DIR"] = str(tmp_path / "raw")
+    ensure_data_dirs()
+    conn = connect(get_db_path())
+    init_db(conn)
+    repo = Repository(conn)
+    repo.upsert_project("p1", "P1")
+    sid_ok = repo.upsert_site(
+        site_id=None, project_id="p1", brand="A", base_url="https://ok.example.com",
+        enabled=False, probe_status="pass",
+    )
+    sid_bad = repo.upsert_site(
+        site_id=None, project_id="p1", brand="A", base_url="https://bad.example.com",
+        enabled=False, probe_status="fail",
+    )
+    conn.close()
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/projects/p1/sites/batch-action",
+            json={"action": "enable", "site_ids": [sid_ok, sid_bad]},
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert sid_ok in body["succeeded"]
+        assert any(s["id"] == sid_bad for s in body["skipped"])
+
+
+def test_batch_upsert_preserves_enabled_and_probe(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.paths import ensure_data_dirs, get_db_path
+    import os
+
+    os.environ["SHOP_INTEL_DB_PATH"] = str(tmp_path / "t.sqlite3")
+    os.environ["SHOP_INTEL_RAW_DIR"] = str(tmp_path / "raw")
+    ensure_data_dirs()
+    conn = connect(get_db_path())
+    init_db(conn)
+    repo = Repository(conn)
+    repo.upsert_project("p1", "P1")
+    sid = repo.upsert_site(
+        site_id=None,
+        project_id="p1",
+        brand="A",
+        base_url="https://ok.example.com",
+        enabled=True,
+        probe_status="pass",
+    )
+    conn.close()
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/projects/p1/sites/batch",
+            json={
+                "brand": "A",
+                "sites": [{"brand": "A", "base_url": "https://ok.example.com", "enabled": False}],
+            },
+        )
+        assert r.status_code == 200
+    conn = connect(get_db_path())
+    again = Repository(conn).get_site(sid)
+    conn.close()
+    assert again["enabled"] in (1, True)
+    assert again["probe_status"] == "pass"

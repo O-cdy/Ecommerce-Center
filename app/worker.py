@@ -5,10 +5,11 @@ import threading
 import time
 import traceback
 from datetime import datetime
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from app.paths import get_db_path, get_raw_dir, ensure_data_dirs
+from app.site_order import interleave_by_brand, interleave_site_ids
+from collectors.price.probe import probe_shopify_ratio
 from collectors.registry import get_collector
 from models import CollectJob
 from storage.db import connect, init_db
@@ -75,11 +76,15 @@ class JobWorker:
         if data_type == "seo":
             repo.update_job(job["id"], status="未执行", reason="SEO 一期占位，不采集", finished=True)
             return
+        if data_type == "probe":
+            self._run_probe_job(repo, job, scope, project_id)
+            return
 
         collector = get_collector(data_type)
         site_ids = scope.get("site_ids") or []
         if not site_ids and project_id:
             site_ids = [s["id"] for s in repo.list_sites(project_id) if s.get("enabled")]
+        site_ids = interleave_site_ids(repo, site_ids)
 
         bday = scope.get("business_date") or business_date_today()
         errors: list[str] = []
@@ -113,8 +118,6 @@ class JobWorker:
             for batch in collector.iter_pages(cjob):
                 if batch.error_message:
                     errors.append(f"{site_id} page {batch.page}: {batch.error_message}")
-                    # stop this site on hard failure (429 / disconnect);
-                    # only upsert facts already yielded — never invent 下架 for unread pages
                     break
                 if batch.facts:
                     repo.apply_page_batch(
@@ -149,6 +152,66 @@ class JobWorker:
             )
         else:
             repo.update_job(job["id"], status="成功", reason=None, finished=True, **seen_kwargs)
+
+    def _run_probe_job(self, repo: Repository, job: dict, scope: dict, project_id: str | None) -> None:
+        site_ids = scope.get("site_ids") or []
+        if not site_ids and project_id:
+            site_ids = [s["id"] for s in repo.list_sites(project_id)]
+        site_ids = interleave_site_ids(repo, site_ids)
+        total = len(site_ids)
+        done = 0
+        passed = 0
+        failed = 0
+        pending = 0
+        errors: list[str] = []
+        for site_id in site_ids:
+            site = repo.get_site(site_id)
+            if not site:
+                errors.append(f"site {site_id} missing")
+                failed += 1
+                done += 1
+                repo.update_job_progress(
+                    job["id"],
+                    {"total": total, "done": done, "pass": passed, "fail": failed, "pending": pending},
+                )
+                continue
+            try:
+                result = probe_shopify_ratio(site["base_url"], currency_hint=site.get("currency"))
+                enabled = bool(result.status == "pass" and result.is_shopify)
+                repo.update_site_probe(
+                    site_id,
+                    is_shopify=result.is_shopify,
+                    collect_mode=result.collect_mode,
+                    probe_status=result.status,
+                    probe_ratio=result.status,
+                    probe_reason=result.reason,
+                    enabled=enabled,
+                    currency=result.currency or site.get("currency"),
+                    probe_method=result.probe_method,
+                )
+                if result.status == "pass":
+                    passed += 1
+                elif result.status == "pending":
+                    pending += 1
+                else:
+                    failed += 1
+            except Exception as e:
+                errors.append(f"{site_id}: {e}")
+                failed += 1
+            done += 1
+            repo.update_job_progress(
+                job["id"],
+                {"total": total, "done": done, "pass": passed, "fail": failed, "pending": pending},
+            )
+        status = "成功" if not errors and failed == 0 else ("partial" if passed > 0 or pending > 0 else "失败")
+        repo.update_job(
+            job["id"],
+            status=status,
+            reason="; ".join(errors)[:800] if errors else None,
+            finished=True,
+            products_seen=done,
+            variants_seen=passed,
+        )
 
 
 worker = JobWorker()

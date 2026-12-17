@@ -78,11 +78,10 @@ def test_manual_overrides_system(tmp_path):
     svc = FxService(repo, frankfurter=FrankfurterProvider(opener=lambda u, t: FIXTURE.read_bytes()))
     svc.sync_daily("USD")
     manual = svc.put_manual("p1", {"EUR": "0.5", "JPY": "100"}, as_of="2026-12-17")
-    assert manual.source == "manual"
+    assert "manual" in manual.source
     proj = repo.get_project("p1")
     assert proj["fx_mode"] == "manual"
     resolved = svc.resolve_for_project("p1")
-    assert resolved.source == "manual"
     assert resolved.rates["EUR"] == Decimal("0.5")
     conn.close()
 
@@ -91,3 +90,27 @@ def test_local_provider_loads_bundled_file():
     snap = LocalFallbackProvider().fetch("USD")
     assert snap.source == "local"
     assert snap.rates["CNY"] > 0
+    assert "CLP" in snap.rates
+    assert "NGN" in snap.rates
+    assert "SAR" in snap.rates
+
+
+def test_resolve_merges_frankfurter_with_local_fallback(tmp_path):
+    conn = connect(tmp_path / "t.sqlite3")
+    init_db(conn)
+    repo = Repository(conn)
+    repo.upsert_project("p1", "P1", fx_mode="system")
+    svc = FxService(repo, frankfurter=FrankfurterProvider(opener=lambda u, t: FIXTURE.read_bytes()))
+    svc.sync_daily("USD")
+    # Raw frankfurter row must NOT contain CLP
+    raw = repo.get_latest_fx(source="frankfurter")
+    assert raw is not None
+    raw_rates = __import__("json").loads(raw["rates_json"])
+    assert "CLP" not in raw_rates
+    resolved = svc.resolve_for_project("p1")
+    assert "CLP" in resolved.rates
+    assert "NGN" in resolved.rates
+    assert "SAR" in resolved.rates
+    assert "fallback" in resolved.source
+    assert "CLP" in (resolved.fallback_currencies or [])
+    conn.close()

@@ -19,23 +19,56 @@ export function renderFilterBar(root, { state, facets = {}, onChange } = {}) {
     { onChange: (e) => onChange({ days: Number(e.target.value), offset: 0 }) },
     [7, 14, 30, 90].map((d) => el("option", { value: String(d), selected: Number(state.days) === d, text: `${d}天` }))
   );
-  const brand = el("select", { onChange: (e) => onChange({ brand: e.target.value, offset: 0 }) }, [
-    el("option", { value: "", text: "全部品牌" }),
-    ...(facets.brands || []).map((b) =>
-      el("option", { value: b.value, selected: state.brand === b.value, text: `${b.value} (${b.count})` })
-    ),
-  ]);
-  const site = el("select", { id: "filter-site", onChange: (e) => onChange({ siteId: e.target.value, offset: 0 }) }, [
-    el("option", { value: "", text: "全部站点" }),
-    ...(facets.sites || []).map((s) => {
-      const label = s.label || s.value;
-      return el("option", {
-        value: s.value,
-        selected: state.siteId === s.value,
-        text: `${label} (${s.count})`,
-      });
-    }),
-  ]);
+  const brand = el(
+    "select",
+    {
+      onChange: (e) => {
+        const nextBrand = e.target.value;
+        // Cascade: clear site if it no longer belongs to selected brand
+        let nextSite = state.siteId || "";
+        if (nextBrand && nextSite) {
+          const match = (facets.sites || []).find((s) => s.value === nextSite);
+          if (match && (match.brand || "") !== nextBrand) nextSite = "";
+        }
+        onChange({ brand: nextBrand, siteId: nextSite, offset: 0 });
+      },
+    },
+    [
+      el("option", { value: "", text: "全部品牌" }),
+      ...(facets.brands || []).map((b) =>
+        el("option", { value: b.value, selected: state.brand === b.value, text: `${b.value} (${b.count})` })
+      ),
+    ]
+  );
+  const sitesForSelect = (facets.sites || []).filter((s) => !state.brand || (s.brand || "") === state.brand);
+  const byBrand = new Map();
+  for (const s of sitesForSelect) {
+    const b = s.brand || "其他";
+    if (!byBrand.has(b)) byBrand.set(b, []);
+    byBrand.get(b).push(s);
+  }
+  const siteChildren = [el("option", { value: "", text: "全部站点" })];
+  for (const [b, list] of [...byBrand.entries()].sort((a, c) => a[0].localeCompare(c[0]))) {
+    siteChildren.push(
+      el(
+        "optgroup",
+        { label: b },
+        list.map((s) => {
+          const label = s.label || s.value;
+          return el("option", {
+            value: s.value,
+            selected: state.siteId === s.value,
+            text: `${label} (${s.count})`,
+          });
+        })
+      )
+    );
+  }
+  const site = el(
+    "select",
+    { id: "filter-site", onChange: (e) => onChange({ siteId: e.target.value, offset: 0 }) },
+    siteChildren
+  );
   const display = el("select", { onChange: (e) => onChange({ display: e.target.value }) }, [
     el("option", { value: "native", selected: state.display === "native", text: "原币" }),
     el("option", { value: "base", selected: state.display === "base", text: "基准币" }),

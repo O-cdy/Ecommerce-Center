@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from analytics.cache import invalidate
 from api.deps import get_repo
 from collectors.price.probe import probe_shopify_ratio
 from discovery.fetch import fetch_text
@@ -66,6 +67,7 @@ def discover(project_id: str, body: DiscoverIn):
         cands = discover_sites(body.root_domain, brand=body.brand, fetch=fetch_text)
     except Exception as e:
         raise HTTPException(400, f"discover failed: {e}") from e
+    existing = {normalize_base_url(s["base_url"]) for s in repo.list_sites(project_id)}
     return {
         "candidates": [
             {
@@ -74,6 +76,7 @@ def discover(project_id: str, body: DiscoverIn):
                 "region": c.region,
                 "currency": c.currency,
                 "hreflang": c.hreflang,
+                "already_in_project": normalize_base_url(c.url) in existing,
             }
             for c in cands
         ]
@@ -109,6 +112,63 @@ class SitePatch(BaseModel):
     currency: str | None = None
     enabled: bool | None = None
     base_url: str | None = None
+
+
+class BatchActionIn(BaseModel):
+    action: str = Field(..., pattern="^(enable|disable|delete)$")
+    site_ids: list[str] = Field(..., min_length=1)
+
+
+@router.post("/batch-action")
+def batch_action(project_id: str, body: BatchActionIn):
+    repo = get_repo()
+    if not repo.get_project(project_id):
+        raise HTTPException(404, "project not found")
+    succeeded: list[str] = []
+    skipped: list[dict] = []
+    failed: list[dict] = []
+    for sid in body.site_ids:
+        site = repo.get_site(sid)
+        if not site or site["project_id"] != project_id:
+            failed.append({"id": sid, "reason": "not found"})
+            continue
+        try:
+            if body.action == "enable":
+                if site.get("probe_status") != "pass":
+                    skipped.append({"id": sid, "reason": f"probe_status={site.get('probe_status')}"})
+                    continue
+                repo.upsert_site(
+                    site_id=sid,
+                    project_id=project_id,
+                    brand=site["brand"],
+                    base_url=site["base_url"],
+                    region=site.get("region"),
+                    form=site.get("form") or "独立域",
+                    currency=site.get("currency"),
+                    enabled=True,
+                )
+                succeeded.append(sid)
+            elif body.action == "disable":
+                repo.upsert_site(
+                    site_id=sid,
+                    project_id=project_id,
+                    brand=site["brand"],
+                    base_url=site["base_url"],
+                    region=site.get("region"),
+                    form=site.get("form") or "独立域",
+                    currency=site.get("currency"),
+                    enabled=False,
+                )
+                succeeded.append(sid)
+            else:
+                if not repo.delete_site(sid):
+                    failed.append({"id": sid, "reason": "delete failed"})
+                else:
+                    succeeded.append(sid)
+        except Exception as e:
+            failed.append({"id": sid, "reason": str(e)[:200]})
+    invalidate(project_id)
+    return {"succeeded": succeeded, "skipped": skipped, "failed": failed}
 
 
 @router.patch("/{site_id}")

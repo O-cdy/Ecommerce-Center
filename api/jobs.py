@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 class JobIn(BaseModel):
     project_id: str
-    data_type: str = Field("price", pattern="^(price|seo)$")
+    data_type: str = Field("price", pattern="^(price|seo|probe)$")
     site_ids: list[str] = Field(default_factory=list)
 
 

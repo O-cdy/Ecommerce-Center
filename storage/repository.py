@@ -156,6 +156,13 @@ class Repository:
         ).fetchone()
         if existing:
             sid = existing["id"]
+            # Idempotent URL upsert (site_id is None): preserve enabled/probe flags.
+            # Explicit patch (site_id provided) may change enabled.
+            if site_id is None:
+                prev = self.get_site(sid) or {}
+                enabled_flag = 1 if prev.get("enabled") else 0
+            else:
+                enabled_flag = 1 if enabled else 0
             self.conn.execute(
                 """
                 UPDATE sites SET brand=?, region=?, form=?, currency=?, enabled=?,
@@ -173,7 +180,7 @@ class Repository:
                     region,
                     form,
                     currency,
-                    1 if enabled else 0,
+                    enabled_flag,
                     None if is_shopify is None else (1 if is_shopify else 0),
                     collect_mode,
                     probe_status,
@@ -216,7 +223,13 @@ class Repository:
 
     def list_sites(self, project_id: str) -> list[dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT * FROM sites WHERE project_id=? ORDER BY brand, region",
+            """
+            SELECT s.*,
+              (SELECT COUNT(*) FROM variants v WHERE v.site_id = s.id) AS variant_count
+            FROM sites s
+            WHERE s.project_id=?
+            ORDER BY s.brand, s.region
+            """,
             (project_id,),
         ).fetchall()
         return [dict(r) for r in rows]
@@ -322,8 +335,16 @@ class Repository:
         if variants_seen is not None:
             fields.append("variants_seen=?")
             args.append(int(variants_seen))
+        # progress_json via kwargs extension — accepted through update_job_progress
         args.append(job_id)
         self.conn.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id=?", args)
+
+    def update_job_progress(self, job_id: str, progress: dict[str, Any]) -> None:
+        now = _utc_now()
+        self.conn.execute(
+            "UPDATE jobs SET progress_json=?, updated_at=? WHERE id=?",
+            (json.dumps(progress, ensure_ascii=False), now, job_id),
+        )
 
     def claim_next_job(self) -> dict[str, Any] | None:
         row = self.conn.execute(
@@ -430,6 +451,12 @@ class Repository:
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+        try:
+            from analytics.cache import invalidate
+
+            invalidate(project_id)
+        except Exception:
+            pass
         return {"upserted": upserted, "events": inserted_events}
 
     def apply_page_batch(self, *, project_id: str, site_id: str, business_date: str, batch: PageBatch) -> dict[str, int]:
