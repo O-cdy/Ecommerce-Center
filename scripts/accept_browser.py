@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -150,7 +151,6 @@ def main() -> int:
                     if vp["width"] <= 400 and cut:
                         errors.append(f"{vp['name']} {path}: horizontal cut {metrics}")
                     if vp["width"] >= 1440 and path == "/web/board/" and metrics["scrollHeight"] > metrics["innerHeight"] + 4:
-                        # board host should lock to viewport on large screens
                         errors.append(f"{vp['name']} {path}: vertical page scroll {metrics}")
                     viewport_report.append({"viewport": vp["name"], "path": path, "cut": cut, **metrics})
 
@@ -241,12 +241,105 @@ def main() -> int:
             page.locator("#insight-strip button", has_text="折叠").click()
             expect(page.locator("#insight-strip .insight-body")).to_have_count(0)
 
-            row = page.locator("#table-root tbody tr, .sku-card").first
+            # Table/card exclusivity with data present (1440 / 768 / 390)
+            def assert_exclusive(label: str, width: int, height: int) -> None:
+                page.set_viewport_size({"width": width, "height": height})
+                page.goto(base + f"/web/board/?project_id={args.project}", wait_until="networkidle")
+                expect(page.locator("#page-info")).to_be_visible()
+                exclusive = page.evaluate(
+                    """() => {
+                      const tw = document.querySelector('.table-wrap.desktop-only');
+                      const cards = document.querySelector('.sku-cards');
+                      const twDisp = tw ? getComputedStyle(tw).display : 'none';
+                      const cDisp = cards ? getComputedStyle(cards).display : 'none';
+                      return { twDisp, cDisp, w: window.innerWidth, hasTw: !!tw, hasCards: !!cards };
+                    }"""
+                )
+                if exclusive["w"] >= 768:
+                    if exclusive["twDisp"] == "none" or exclusive["cDisp"] not in ("none",):
+                        errors.append(f"{label} table/card exclusivity fail (>=768): {exclusive}")
+                else:
+                    if exclusive["cDisp"] == "none" or exclusive["twDisp"] != "none":
+                        errors.append(f"{label} table/card exclusivity fail (<768): {exclusive}")
+
+            assert_exclusive("1440x900", 1440, 900)
+            assert_exclusive("768x900", 768, 900)
+            assert_exclusive("390x844", 390, 844)
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.goto(base + f"/web/board/?project_id={args.project}", wait_until="networkidle")
+
+            # Site facet labels must not expose raw UUID in option text
+            site_labels = page.evaluate(
+                """() => [...document.querySelectorAll('#filter-site option')]
+                  .map(o => o.textContent || '')
+                  .filter(t => t && !t.includes('全部'))"""
+            )
+            for lab in site_labels:
+                if re.fullmatch(r"[0-9a-f]{32}.*", lab.strip(), flags=re.I):
+                    errors.append(f"site dropdown exposes UUID: {lab}")
+
+            row = page.locator("#table-root tbody tr").first
             expect(row).to_be_visible()
             row.click()
             expect(page.locator("#sku-drawer:not([hidden])")).to_be_visible()
+            expect(page.locator("#drawer-prev")).to_be_visible()
+            expect(page.locator("#drawer-next")).to_be_visible()
+            expect(page.locator("#drawer-pos")).to_contain_text("第")
             expect(page.locator("#sku-drawer .chart-host")).to_be_visible()
             page.wait_for_function("() => location.search.includes('variant_id=')")
+
+            # Cross-page: open last row of page 1 then next → page 2
+            page.locator("#drawer-close").click()
+            expect(page.locator("#sku-drawer")).to_be_hidden()
+            last = page.locator("#table-root tbody tr").last
+            expect(last).to_be_visible()
+            last.click()
+            expect(page.locator("#drawer-next")).to_be_enabled()
+            page1_last_vid = page.evaluate("() => new URLSearchParams(location.search).get('variant_id')")
+            page.locator("#drawer-next").click()
+            page.wait_for_function(
+                """(prev) => {
+                  const u = new URLSearchParams(location.search);
+                  const vid = u.get('variant_id');
+                  const info = document.querySelector('#page-info')?.textContent || '';
+                  return vid && vid !== prev && info.includes('2/');
+                }""",
+                arg=page1_last_vid,
+            )
+            expect(page.locator("#sku-drawer:not([hidden])")).to_be_visible()
+            expect(page.locator("#page-info")).to_contain_text("2/")
+
+            # Chart three-state (module unit check in page — no fake points on anomaly)
+            chart_modes = page.evaluate(
+                """async () => {
+                  const mod = await import('/web/shared/components/price-chart.js');
+                  const host = document.createElement('div');
+                  document.body.appendChild(host);
+                  mod.renderPriceChart(host, {
+                    daily: [],
+                    latest: { price: 0, anomaly_flags: ['zero_or_negative'], available: true }
+                  });
+                  const anomaly = {
+                    msg: !!host.querySelector('#chart-anomaly-msg'),
+                    svg: !!host.querySelector('svg'),
+                  };
+                  host.replaceChildren();
+                  mod.renderPriceChart(host, {
+                    daily: [],
+                    latest: { price: 1999, anomaly_flags: [], available: false, currency: 'USD' }
+                  });
+                  const oos = {
+                    caption: (host.querySelector('#chart-oos-caption') || {}).textContent || '',
+                    mode: (host.querySelector('svg') || {}).dataset?.mode || '',
+                  };
+                  host.remove();
+                  return { anomaly, oos };
+                }"""
+            )
+            if not chart_modes["anomaly"]["msg"] or chart_modes["anomaly"]["svg"]:
+                errors.append(f"anomaly chart must be text-only: {chart_modes['anomaly']}")
+            if "缺货" not in (chart_modes["oos"]["caption"] or "") or chart_modes["oos"]["mode"] != "oos-ref":
+                errors.append(f"oos ref chart missing: {chart_modes['oos']}")
 
             # export host: no shell rail, board-only chrome hidden
             page.goto(base + f"/web/board/?project_id={args.project}&host=export", wait_until="networkidle")
@@ -254,14 +347,6 @@ def main() -> int:
             rail = page.locator(".shell-rail")
             if rail.count() > 0:
                 errors.append("export host unexpectedly has shell-rail")
-            # XSS: malicious title should not execute
-            page.evaluate(
-                """async (pid) => {
-                  // just ensure board loads without pageerror for normal data
-                  return pid;
-                }""",
-                args.project,
-            )
 
             page.set_viewport_size({"width": 390, "height": 844})
             page.goto(base + f"/web/board/?project_id={args.project}", wait_until="networkidle")
@@ -273,9 +358,12 @@ def main() -> int:
                   const card = document.querySelector('.sku-card');
                   const price = document.querySelector('.sku-card .price');
                   const title = document.querySelector('.sku-card .title');
+                  const tw = document.querySelector('.table-wrap.desktop-only');
                   const cs = el ? getComputedStyle(el) : null;
+                  const twDisp = tw ? getComputedStyle(tw).display : 'none';
                   return {
                     cardsDisplay: cs ? cs.display : null,
+                    tableDisplay: twDisp,
                     hasCard: !!card,
                     price: price ? price.textContent : '',
                     title: title ? title.textContent : '',
@@ -286,6 +374,8 @@ def main() -> int:
             )
             if card["cardsDisplay"] == "none" or not card["hasCard"]:
                 errors.append(f"390px cards not visible: {card}")
+            if card["tableDisplay"] != "none":
+                errors.append(f"390px table should be hidden: {card}")
             if not card["price"] or not card["title"]:
                 errors.append(f"390px missing title/price: {card}")
             if card["scrollWidth"] > card["clientWidth"] + 2:

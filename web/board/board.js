@@ -13,6 +13,10 @@ const state = readState();
 let overviewCache = null;
 let overviewKey = "";
 let detailCache = null;
+let pageSkus = [];
+let pageTotal = 0;
+let drawerOpen = false;
+let navSeq = 0;
 
 function applyHost() {
   document.body.dataset.host = state.host || "app";
@@ -46,6 +50,77 @@ function patch(partial) {
   refresh();
 }
 
+function globalIndexOf(variantId) {
+  const local = pageSkus.findIndex((s) => s.variant_id === variantId);
+  if (local < 0) return -1;
+  return state.offset + local;
+}
+
+function drawerPosition(variantId) {
+  const g = globalIndexOf(variantId);
+  return {
+    index: g,
+    total: pageTotal,
+    hasPrev: g > 0,
+    hasNext: g >= 0 && g < pageTotal - 1,
+  };
+}
+
+function isFormFocus() {
+  const el = document.activeElement;
+  if (!el) return false;
+  const tag = (el.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (el.isContentEditable) return true;
+  return Boolean(el.closest && el.closest("[contenteditable=true]"));
+}
+
+async function navigateDrawer(delta) {
+  if (!drawerOpen || !state.variantId) return;
+  const g = globalIndexOf(state.variantId);
+  if (g < 0) return;
+  const target = g + delta;
+  if (target < 0 || target >= pageTotal) return;
+  const seq = ++navSeq;
+  const pageStart = state.offset;
+  const pageEnd = state.offset + pageSkus.length - 1;
+  if (target < pageStart || target > pageEnd) {
+    const newOffset = Math.floor(target / state.limit) * state.limit;
+    state.offset = newOffset;
+    writeState(state);
+    const sk = await loadSkus();
+    if (seq !== navSeq) return;
+    pageSkus = sk.skus || [];
+    pageTotal = sk.total || 0;
+    // re-render list quietly
+    const ov = overviewCache || (await loadOverview());
+    const fxBase = (ov && ov.fx_meta && ov.fx_meta.base) || "USD";
+    renderDataTable(document.getElementById("table-root"), {
+      skus: pageSkus,
+      display: state.display,
+      fxBase,
+      onOpen: openDrawer,
+    });
+    renderSkuCards(document.getElementById("sku-cards"), {
+      skus: pageSkus,
+      display: state.display,
+      fxBase,
+      onOpen: openDrawer,
+    });
+    renderPagination(document.getElementById("pager"), {
+      total: pageTotal,
+      limit: state.limit,
+      offset: state.offset,
+      onChange: (p) => patch(p),
+    });
+  }
+  if (seq !== navSeq) return;
+  const local = target - state.offset;
+  const row = pageSkus[local];
+  if (!row) return;
+  await openDrawer(row.variant_id, true);
+}
+
 async function refresh() {
   applyHost();
   writeState(state);
@@ -65,6 +140,8 @@ async function refresh() {
   renderStateBanner(banner, { status: "loading" });
   try {
     const [ov, sk] = await Promise.all([loadOverview(), loadSkus()]);
+    pageSkus = sk.skus || [];
+    pageTotal = sk.total || 0;
     const fxBase = (ov.fx_meta && ov.fx_meta.base) || "USD";
     document.getElementById("fx-meta").textContent = `FX ${ov.fx_meta?.source || ""} · ${ov.fx_meta?.as_of || ""} · ${fxBase}`;
     renderKpiStrip(kpiRoot, {
@@ -109,7 +186,10 @@ async function refresh() {
       onChange: (p) => patch(p),
     });
     if (state.variantId) await openDrawer(state.variantId, false);
-    else renderSkuDrawer(drawerRoot, { open: false });
+    else {
+      drawerOpen = false;
+      renderSkuDrawer(drawerRoot, { open: false });
+    }
   } catch (e) {
     if (e.name === "AbortError") return;
     renderStateBanner(banner, {
@@ -120,41 +200,59 @@ async function refresh() {
   }
 }
 
+function paintDrawer(variantId, detail) {
+  const drawerRoot = document.getElementById("sku-drawer");
+  drawerOpen = true;
+  renderSkuDrawer(drawerRoot, {
+    open: true,
+    detail,
+    display: state.display,
+    position: drawerPosition(variantId),
+    onClose: () => {
+      drawerOpen = false;
+      state.variantId = "";
+      writeState(state);
+      renderSkuDrawer(drawerRoot, { open: false });
+    },
+    onPrev: () => navigateDrawer(-1),
+    onNext: () => navigateDrawer(1),
+    onWindow: async (w) => {
+      state._window = w;
+      const d = await loadDetail(variantId, w);
+      paintDrawer(variantId, d);
+    },
+  });
+}
+
 async function openDrawer(variantId, setUrl = true) {
   if (setUrl) {
     state.variantId = variantId;
     writeState(state);
+  } else {
+    state.variantId = variantId;
   }
-  const drawerRoot = document.getElementById("sku-drawer");
   try {
     const detail = await loadDetail(variantId, state._window || "30");
-    renderSkuDrawer(drawerRoot, {
-      open: true,
-      detail,
-      display: state.display,
-      onClose: () => {
-        state.variantId = "";
-        writeState(state);
-        renderSkuDrawer(drawerRoot, { open: false });
-      },
-      onWindow: async (w) => {
-        state._window = w;
-        const d = await loadDetail(variantId, w);
-        renderSkuDrawer(drawerRoot, {
-          open: true,
-          detail: d,
-          display: state.display,
-          onClose: () => {
-            state.variantId = "";
-            writeState(state);
-            renderSkuDrawer(drawerRoot, { open: false });
-          },
-          onWindow: (ww) => openDrawer(variantId) || ((state._window = ww), openDrawer(variantId)),
-        });
-      },
-    });
+    paintDrawer(variantId, detail);
   } catch (e) {
     if (e.name !== "AbortError") console.error(e);
+  }
+}
+
+function onKey(ev) {
+  if (!drawerOpen) return;
+  if (isFormFocus()) return;
+  if (ev.key === "Escape") {
+    ev.preventDefault();
+    document.getElementById("drawer-close")?.click();
+    return;
+  }
+  if (ev.key === "ArrowDown") {
+    ev.preventDefault();
+    navigateDrawer(1);
+  } else if (ev.key === "ArrowUp") {
+    ev.preventDefault();
+    navigateDrawer(-1);
   }
 }
 
@@ -184,6 +282,7 @@ async function boot() {
     Object.assign(state, readState());
     refresh();
   });
+  window.addEventListener("keydown", onKey);
   await refresh();
 }
 

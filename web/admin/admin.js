@@ -199,11 +199,35 @@ async function renderFx(panel) {
     meta = {};
   }
   const proj = await api(`/api/projects/${state.projectId}`);
+  const rates = meta.rates || {};
+  const table = el("table", { id: "fx-rates-table" });
+  table.appendChild(
+    el("thead", {}, [el("tr", {}, ["币种", "汇率", "来源", "生效日期"].map((t) => el("th", { text: t })))])
+  );
+  const tb = el("tbody", {});
+  const currencies = Object.keys(rates).sort();
+  for (const c of currencies) {
+    tb.appendChild(
+      el("tr", {}, [
+        el("td", { text: c }),
+        el("td", { text: String(rates[c]) }),
+        el("td", { text: meta.source || "—" }),
+        el("td", { text: meta.as_of || "—" }),
+      ])
+    );
+  }
+  if (!currencies.length) {
+    tb.appendChild(el("tr", {}, [el("td", { colSpan: "4", className: "muted", text: "暂无汇率" })]));
+  }
+  table.appendChild(tb);
   panel.appendChild(
     el("div", { className: "card" }, [
-      el("strong", { text: "当前汇率" }),
-      el("div", { className: "muted", text: `source=${meta.source || "—"} as_of=${meta.as_of || "—"} base=${meta.base || "—"}` }),
-      el("pre", { className: "muted", text: JSON.stringify(meta.rates || {}, null, 2) }),
+      el("strong", { text: "当前汇率标准" }),
+      el("div", {
+        className: "muted",
+        text: `base=${meta.base || "—"} · source=${meta.source || "—"} · as_of=${meta.as_of || "—"} · fx_mode=${proj.fx_mode}`,
+      }),
+      el("div", { className: "table-wrap", style: "margin:8px 0" }, [table]),
       el("div", { className: "row-actions" }, [
         el("button", {
           type: "button",
@@ -228,22 +252,21 @@ async function renderFx(panel) {
           },
         }),
       ]),
-      field("手工 rates JSON", el("textarea", { id: "fx-manual", rows: "6", text: '{"EUR":0.92,"JPY":154}' })),
+      field("手工 rates JSON", el("textarea", { id: "fx-manual", rows: "4", text: '{"EUR":0.92,"JPY":154}' })),
       el("button", {
         type: "button",
         className: "btn wide",
         text: "写入手工汇率",
         onClick: async () => {
-          const rates = JSON.parse(document.getElementById("fx-manual").value);
+          const bodyRates = JSON.parse(document.getElementById("fx-manual").value);
           await api(`/api/projects/${state.projectId}/fx/manual`, {
             method: "PUT",
-            body: JSON.stringify({ rates }),
+            body: JSON.stringify({ rates: bodyRates }),
           });
           flash("已写入手工汇率", false);
           render();
         },
       }),
-      el("div", { className: "muted", text: `项目 fx_mode=${proj.fx_mode}` }),
     ])
   );
 }

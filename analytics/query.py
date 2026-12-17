@@ -29,7 +29,7 @@ class BoardQueryService:
         bases: list[float] = []
         excluded = 0
         brand_counts: dict[str, int] = {}
-        site_counts: dict[str, int] = {}
+        site_meta: dict[str, dict[str, Any]] = {}
         for r in rows:
             if r["anomaly_flags"]:
                 excluded += 1
@@ -47,18 +47,32 @@ class BoardQueryService:
             if r["kpi_new"]:
                 kpi["new"] += 1
             brand_counts[r["brand"]] = brand_counts.get(r["brand"], 0) + 1
-            site_counts[r["site_id"]] = site_counts.get(r["site_id"], 0) + 1
+            sid = r["site_id"]
+            meta = site_meta.setdefault(
+                sid,
+                {
+                    "value": sid,
+                    "count": 0,
+                    "brand": r.get("brand") or "",
+                    "region": r.get("region") or "",
+                    "domain": self._site_domain(r.get("base_url") or ""),
+                    "label": "",
+                },
+            )
+            meta["count"] += 1
+            meta["label"] = self._site_label(meta["brand"], meta["region"], meta["domain"])
         if bases:
             kpi["avg_price_base"] = round(sum(bases) / len(bases), 2)
             kpi["min_price_base"] = round(min(bases), 2)
             kpi["max_price_base"] = round(max(bases), 2)
         insight = self._insight(project_id, f, snap)
+        sites_facet = sorted(site_meta.values(), key=lambda s: s["label"] or s["value"])
         return {
             "kpi": kpi,
             "insight": insight,
             "facets": {
                 "brands": [{"value": k, "count": v} for k, v in sorted(brand_counts.items())],
-                "sites": [{"value": k, "count": v} for k, v in sorted(site_counts.items())],
+                "sites": sites_facet,
             },
             "fx_meta": self._fx_meta(snap),
             "excluded_anomaly_count": excluded,
@@ -89,7 +103,7 @@ class BoardQueryService:
             """
             SELECT v.id AS variant_id, v.sku, v.first_seen_at, v.ever_available, v.option_values,
                    p.handle, p.title, p.featured_image, p.source_url, p.vendor,
-                   s.id AS site_id, s.brand, s.base_url, s.currency AS site_currency,
+                   s.id AS site_id, s.brand, s.region, s.base_url, s.currency AS site_currency,
                    l.price, l.compare_at_price, l.available, l.currency, l.captured_at, l.raw_payload_path
             FROM variants v
             JOIN products p ON p.id = v.product_id
@@ -171,7 +185,7 @@ class BoardQueryService:
         sql = """
             SELECT v.id AS variant_id, v.sku, v.first_seen_at, v.ever_available, v.option_values,
                    p.handle, p.title, p.featured_image, p.source_url, p.vendor,
-                   s.id AS site_id, s.brand, s.base_url,
+                   s.id AS site_id, s.brand, s.region, s.base_url,
                    l.price, l.compare_at_price, l.available, l.currency, l.captured_at, l.raw_payload_path
             FROM variants v
             JOIN products p ON p.id = v.product_id
@@ -318,23 +332,41 @@ class BoardQueryService:
         return to_base * usd_from_base
 
     def _sort_rows(self, rows: list[dict[str, Any]], f: QueryFilter) -> list[dict[str, Any]]:
+        """Stable sort: anomalies/NULL always sink; tie-break by variant_id.
+
+        For price/delta/discount use (is_bad, signed_value, variant_id) with
+        ascending compound key (signed flipped when order=desc).
+        """
         reverse = f.order == "desc"
+        sort = f.sort
 
-        def key(r: dict[str, Any]):
-            if f.sort == "price":
-                v = r.get("price_base")
-                return (v is None, v if v is not None else 0)
-            if f.sort == "delta":
-                v = r.get("delta_native")
-                return (v is None, v if v is not None else 0)
-            if f.sort == "discount":
-                v = r.get("discount_rate")
-                return (v is None, v if v is not None else 0)
-            if f.sort == "first_seen_at":
-                return (not r.get("first_seen_at"), r.get("first_seen_at") or "")
-            return (not r.get("captured_at"), r.get("captured_at") or "")
+        if sort in ("price", "delta", "discount"):
 
-        return sorted(rows, key=key, reverse=reverse)
+            def num_key(r: dict[str, Any]):
+                if sort == "price":
+                    v = r.get("price_base")
+                elif sort == "delta":
+                    v = r.get("delta_native")
+                else:
+                    v = r.get("discount_rate")
+                is_bad = 1 if (r.get("anomaly_flags") or v is None) else 0
+                signed = 0.0 if v is None else float(v)
+                if reverse and v is not None:
+                    signed = -signed
+                return (is_bad, signed, str(r.get("variant_id") or ""))
+
+            return sorted(rows, key=num_key)
+
+        field = "first_seen_at" if sort == "first_seen_at" else "captured_at"
+        present = [r for r in rows if r.get(field)]
+        missing = [r for r in rows if not r.get(field)]
+        present_sorted = sorted(
+            present,
+            key=lambda r: (r.get(field) or "", str(r.get("variant_id") or "")),
+            reverse=reverse,
+        )
+        missing_sorted = sorted(missing, key=lambda r: str(r.get("variant_id") or ""))
+        return present_sorted + missing_sorted
 
     def _sku_payload(self, r: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -427,3 +459,25 @@ class BoardQueryService:
             "version": snap.version,
             "source": snap.source,
         }
+
+    @staticmethod
+    def _site_domain(base_url: str) -> str:
+        s = (base_url or "").strip()
+        if "://" in s:
+            s = s.split("://", 1)[1]
+        s = s.split("/", 1)[0]
+        s = s.split("@")[-1]
+        if s.startswith("www."):
+            s = s[4:]
+        return s
+
+    @classmethod
+    def _site_label(cls, brand: str, region: str, domain: str) -> str:
+        brand = (brand or "").strip()
+        region = (region or "").strip()
+        domain = (domain or "").strip()
+        if brand and region and domain:
+            return f"{brand} · {region} · {domain}"
+        if brand and domain:
+            return f"{brand} · {domain}"
+        return domain or brand or region or ""

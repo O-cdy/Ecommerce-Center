@@ -2,20 +2,66 @@ import { clear, el } from "../dom.js";
 import { formatMoney } from "../format.js";
 import { renderPriceChart } from "./price-chart.js";
 
-export function renderSkuDrawer(root, { open, detail, display = "native", onClose, onWindow } = {}) {
+export function renderSkuDrawer(
+  root,
+  {
+    open,
+    detail,
+    display = "native",
+    position = null,
+    onClose,
+    onWindow,
+    onPrev,
+    onNext,
+  } = {}
+) {
   clear(root);
   root.className = "sku-drawer" + (open ? " open" : "");
   root.hidden = !open;
   if (!open || !detail) return;
   const latest = detail.latest || {};
   const fx = detail.fx_meta || {};
+  const idx = position && position.index != null ? position.index : null;
+  const total = position && position.total != null ? position.total : null;
+  const canPrev = position ? Boolean(position.hasPrev) : false;
+  const canNext = position ? Boolean(position.hasNext) : false;
+
+  const nav = el("div", { className: "drawer-nav" }, [
+    el("button", {
+      type: "button",
+      id: "drawer-prev",
+      className: "btn wide",
+      text: "上一条",
+      disabled: !canPrev,
+      onClick: () => canPrev && onPrev && onPrev(),
+    }),
+    el("span", {
+      id: "drawer-pos",
+      className: "muted",
+      text: idx != null && total != null ? `第 ${idx + 1} / 共 ${total} 条` : "—",
+    }),
+    el("button", {
+      type: "button",
+      id: "drawer-next",
+      className: "btn wide",
+      text: "下一条",
+      disabled: !canNext,
+      onClick: () => canNext && onNext && onNext(),
+    }),
+  ]);
+
   const head = el("div", { className: "drawer-head" }, [
     el("strong", { text: latest.title || latest.handle || "SKU" }),
-    el("button", { type: "button", className: "icon-btn", text: "×", onClick: onClose }),
+    el("button", { type: "button", className: "icon-btn", id: "drawer-close", text: "×", onClick: onClose }),
   ]);
   const meta = el("div", { className: "muted" }, [
     textLine(`${latest.brand || ""} · ${latest.sku || ""} · ${latest.currency || ""}`),
-    textLine(`到手 ${formatMoney(display === "base" ? latest.price_base : latest.price, display === "base" ? fx.base : latest.currency)}`),
+    textLine(
+      `到手 ${formatMoney(
+        display === "base" ? latest.price_base : latest.price,
+        display === "base" ? fx.base : latest.currency
+      )}`
+    ),
   ]);
   if ((latest.anomaly_flags || []).length) {
     meta.appendChild(el("span", { className: "pill warn", text: latest.anomaly_flags.join(",") }));
@@ -49,14 +95,20 @@ export function renderSkuDrawer(root, { open, detail, display = "native", onClos
   const events = el("div", { className: "drawer-events" });
   events.appendChild(el("strong", { text: "事件" }));
   for (const e of (detail.events || []).slice(0, 12)) {
-    events.appendChild(el("div", { className: "muted", text: `${(e.captured_at || "").slice(0, 19)} ${e.event_type} ${e.detail || ""}` }));
+    events.appendChild(
+      el("div", {
+        className: "muted",
+        text: `${(e.captured_at || "").slice(0, 19)} ${e.event_type} ${e.detail || ""}`,
+      })
+    );
   }
-  root.append(head, meta, win, chartHost, cross, events);
+  root.append(nav, head, meta, win, chartHost, cross, events);
   renderPriceChart(chartHost, {
     daily: detail.daily || [],
     display,
     currency: latest.currency || "USD",
     base: fx.base || "USD",
+    latest,
   });
 }
 

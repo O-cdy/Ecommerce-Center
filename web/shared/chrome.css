@@ -52,6 +52,7 @@ thead th { position: sticky; top: 0; background: var(--si-surface); z-index: 1; 
 .flash.bad { background: var(--si-bad-soft); color: var(--si-bad); }
 .pager { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; font-size: 12px; flex: none; }
 .sku-cards { display: none; }
+.table-wrap.desktop-only { display: block; }
 .sku-card {
   display: block; width: 100%; text-align: left; background: var(--si-surface);
   border: 1px solid var(--si-line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer;
@@ -94,8 +95,13 @@ thead th { position: sticky; top: 0; background: var(--si-surface); z-index: 1; 
 .price-chart { width: 100%; height: 140px; }
 .price-chart .line-price { stroke: var(--si-accent); stroke-width: 2; }
 .price-chart .line-compare { stroke: var(--si-muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.price-chart .line-ref { stroke: var(--si-muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
 .price-chart .pt { fill: var(--si-accent); }
+.price-chart .pt-ref { fill: var(--si-muted); opacity: 0.85; }
 .price-chart .pt-label { font-size: 10px; fill: var(--si-ink); }
+.price-chart.soft-ref { opacity: 0.9; }
+.drawer-nav { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.chart-anomaly { padding: 12px; border: 1px dashed var(--si-line); border-radius: 8px; }
 
 /* shell */
 .shell-layout { display: flex; min-height: 100vh; }
@@ -120,9 +126,14 @@ body[data-host="export"] {
   .brand-sub { display: none; }
   .table-wrap { overflow-x: auto; }
 }
-@media (max-width: 480px) {
-  .table-wrap.desktop-only { display: none; }
-  .sku-cards { display: block; }
+/* Single exclusive breakpoint: table >=768, cards <768 */
+@media (min-width: 768px) {
+  .table-wrap.desktop-only { display: block; }
+  .sku-cards { display: none !important; }
+}
+@media (max-width: 767px) {
+  .table-wrap.desktop-only { display: none !important; }
+  .sku-cards { display: block !important; }
   .pane { padding: 10px 12px; overflow-x: hidden; }
   body { overflow-x: hidden; }
 }

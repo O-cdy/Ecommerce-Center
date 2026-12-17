@@ -1,5 +1,9 @@
 # 开发变更
 
+## 2026-12-17T13:20:00Z
+
+切片 2 收口修复：去掉占位价 `^9+$` 误杀；缺汇率安全降级；抽屉上下条跨页 + 键盘守卫；趋势图三态；排序异常垫底稳定破平；768 表卡互斥；站点可读名；Admin 汇率表；Shell `?project_id=`。pytest 53；smoke + accept×2 OK；正式 ess overview `excluded_anomaly_count=13`（4 站 / 2466 变体），未污染正式库。
+
 ## 2026-12-17T12:50:51Z
 
 切片 2 落地：`fx/`（Frankfurter/local/manual + `/api/fx` + 日切 sync）、`analytics/`（PricingPolicy + overview/skus/detail + 原币 delta + Disjunctive KPI）、jobs seen 迁移、Admin 四 Tab、Board/Shell ES 组件（URL/Abort/export）。pytest 52；smoke + accept×2 均 `PROD_DB_UNCHANGED`。底座未改。

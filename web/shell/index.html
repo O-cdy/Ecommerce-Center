@@ -53,8 +53,11 @@
         opt.textContent = p.name;
         sel.appendChild(opt);
       }
+      const params = new URLSearchParams(location.search);
+      const fromUrl = params.get("project_id");
       const saved = localStorage.getItem("si_project_id");
-      if (saved) sel.value = saved;
+      if (fromUrl && [...sel.options].some((o) => o.value === fromUrl)) sel.value = fromUrl;
+      else if (saved) sel.value = saved;
       function sync() {
         const id = sel.value || "";
         localStorage.setItem("si_project_id", id);

@@ -147,12 +147,47 @@ def _seed(tmp_path):
 
 def test_pricing_policy_placeholder_and_promo():
     p = PricingPolicy()
+    # Legitimate retail all-nines-looking minor units must NOT be placeholder
+    assert p.anomaly_flags(price=999, currency="USD", rate_to_usd=Decimal("1")) == []  # $9.99
+    assert p.anomaly_flags(price=9999, currency="USD", rate_to_usd=Decimal("1")) == []  # $99.99
+    assert p.anomaly_flags(price=99999, currency="USD", rate_to_usd=Decimal("1")) == []  # $999.99
+    assert p.anomaly_flags(price=999999, currency="USD", rate_to_usd=Decimal("1")) == []  # $9,999.99
+    r = Decimal("1") / Decimal("154.2")
+    assert p.anomaly_flags(price=50000000, currency="JPY", rate_to_usd=r) == []  # ¥500,000
+    # Missing FX: safe degrade — not placeholder
+    assert p.anomaly_flags(price=999999, currency="XYZ", rate_to_usd=None) == []
+    # True anomalies
     assert "placeholder_price" in p.anomaly_flags(price=999999999, currency="USD", rate_to_usd=Decimal("1"))
     assert "zero_or_negative" in p.anomaly_flags(price=0, currency="USD", rate_to_usd=Decimal("1"))
-    r = Decimal("1") / Decimal("154.2")
     assert p.anomaly_flags(price=154200, currency="JPY", rate_to_usd=r) == []
     assert p.is_valid_promo(price=1999, compare_at=2999) is True
     assert p.is_valid_promo(price=5000, compare_at=4000) is False
+
+
+def test_sort_anomalies_always_sink_and_stable(tmp_path):
+    conn, repo, *_ = _seed(tmp_path)
+    svc = BoardQueryService(repo)
+    asc = svc.skus("p1", QueryFilter(days=30, sort="price", order="asc", limit=50))
+    desc = svc.skus("p1", QueryFilter(days=30, sort="price", order="desc", limit=50))
+    # Anomaly / null price_base rows always after valid ones
+    def first_anomaly_idx(skus):
+        for i, s in enumerate(skus):
+            if s.get("anomaly_flags") or s.get("price_base") is None:
+                return i
+        return len(skus)
+
+    ai = first_anomaly_idx(asc["skus"])
+    assert all(not (s.get("anomaly_flags") or s.get("price_base") is None) for s in asc["skus"][:ai])
+    assert all(s.get("anomaly_flags") or s.get("price_base") is None for s in asc["skus"][ai:])
+    di = first_anomaly_idx(desc["skus"])
+    assert all(not (s.get("anomaly_flags") or s.get("price_base") is None) for s in desc["skus"][:di])
+    # Stable tie-break: same price_base order by variant_id
+    normals = [s for s in asc["skus"] if not s.get("anomaly_flags") and s.get("price_base") is not None]
+    for i in range(len(normals) - 1):
+        a, b = normals[i], normals[i + 1]
+        if a["price_base"] == b["price_base"]:
+            assert a["variant_id"] <= b["variant_id"]
+    conn.close()
 
 
 def test_overview_excludes_anomaly_and_disjunctive(tmp_path):

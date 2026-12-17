@@ -25,11 +25,16 @@ export function renderFilterBar(root, { state, facets = {}, onChange } = {}) {
       el("option", { value: b.value, selected: state.brand === b.value, text: `${b.value} (${b.count})` })
     ),
   ]);
-  const site = el("select", { onChange: (e) => onChange({ siteId: e.target.value, offset: 0 }) }, [
+  const site = el("select", { id: "filter-site", onChange: (e) => onChange({ siteId: e.target.value, offset: 0 }) }, [
     el("option", { value: "", text: "全部站点" }),
-    ...(facets.sites || []).map((s) =>
-      el("option", { value: s.value, selected: state.siteId === s.value, text: `${s.value} (${s.count})` })
-    ),
+    ...(facets.sites || []).map((s) => {
+      const label = s.label || s.value;
+      return el("option", {
+        value: s.value,
+        selected: state.siteId === s.value,
+        text: `${label} (${s.count})`,
+      });
+    }),
   ]);
   const display = el("select", { onChange: (e) => onChange({ display: e.target.value }) }, [
     el("option", { value: "native", selected: state.display === "native", text: "原币" }),

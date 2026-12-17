@@ -1,37 +1,39 @@
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from decimal import Decimal
 
 
-_ALL_NINES = re.compile(r"^9+$")
-
-
 @dataclass(frozen=True)
 class PricingPolicy:
+    """Anomaly rules: zero/negative, or USD-equivalent major units >= threshold.
+
+    No digit-pattern heuristics (all-nines etc.) — those mis-kill $9.99 / $99.99 retail.
+    When rate_to_usd is None, skip placeholder check (safe degrade: not placeholder).
+    """
+
     placeholder_usd_threshold: int = 100_000  # major USD units (dollars), not cents
 
     def anomaly_flags(
         self,
         *,
         price: int | None,
-        currency: str | None,
-        rate_to_usd: Decimal | float | None,
+        currency: str | None = None,
+        rate_to_usd: Decimal | float | None = None,
     ) -> list[str]:
         flags: list[str] = []
         if price is None or price <= 0:
             flags.append("zero_or_negative")
             return flags
-        # All-nines placeholder pattern on integer minor units (e.g. 999999999)
-        if _ALL_NINES.match(str(abs(int(price)))):
-            flags.append("placeholder_price")
-        # USD-equivalent major units
-        if rate_to_usd is not None:
+        # Missing FX: do not invent placeholder; caller excludes from cross-currency aggregates.
+        if rate_to_usd is None:
+            return flags
+        try:
             usd_major = (Decimal(price) * Decimal(str(rate_to_usd))) / Decimal("100")
-            if usd_major >= Decimal(self.placeholder_usd_threshold):
-                if "placeholder_price" not in flags:
-                    flags.append("placeholder_price")
+        except Exception:
+            return flags
+        if usd_major >= Decimal(self.placeholder_usd_threshold):
+            flags.append("placeholder_price")
         return flags
 
     def is_anomaly(self, flags: list[str]) -> bool:
