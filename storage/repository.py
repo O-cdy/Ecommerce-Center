@@ -1,0 +1,532 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Iterable
+
+from models import PageBatch, VariantPriceFact
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _id() -> str:
+    return uuid.uuid4().hex
+
+
+class Repository:
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    def upsert_project(self, project_id: str, name: str, *, enabled: bool = True, base_currency: str = "USD", fx_mode: str = "system") -> None:
+        now = _utc_now()
+        self.conn.execute(
+            """
+            INSERT INTO projects(id, name, enabled, base_currency, fx_mode, created_at, updated_at)
+            VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET
+              name=excluded.name,
+              enabled=excluded.enabled,
+              base_currency=excluded.base_currency,
+              fx_mode=excluded.fx_mode,
+              updated_at=excluded.updated_at
+            """,
+            (project_id, name, 1 if enabled else 0, base_currency, fx_mode, now, now),
+        )
+
+    def list_projects(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute("SELECT * FROM projects ORDER BY name").fetchall()
+        return [dict(r) for r in rows]
+
+    def get_project(self, project_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
+        return dict(row) if row else None
+
+    def upsert_site(
+        self,
+        *,
+        site_id: str | None,
+        project_id: str,
+        brand: str,
+        base_url: str,
+        region: str | None = None,
+        form: str = "独立域",
+        currency: str | None = None,
+        enabled: bool = False,
+        is_shopify: bool | None = None,
+        collect_mode: str | None = None,
+        probe_status: str | None = None,
+        probe_ratio: str | None = None,
+        probe_reason: str | None = None,
+    ) -> str:
+        now = _utc_now()
+        sid = site_id or _id()
+        existing = self.conn.execute(
+            "SELECT id FROM sites WHERE project_id=? AND base_url=?",
+            (project_id, base_url),
+        ).fetchone()
+        if existing:
+            sid = existing["id"]
+            self.conn.execute(
+                """
+                UPDATE sites SET brand=?, region=?, form=?, currency=?, enabled=?,
+                  is_shopify=COALESCE(?, is_shopify),
+                  collect_mode=COALESCE(?, collect_mode),
+                  probe_status=COALESCE(?, probe_status),
+                  probe_ratio=COALESCE(?, probe_ratio),
+                  probe_reason=COALESCE(?, probe_reason),
+                  updated_at=?
+                WHERE id=?
+                """,
+                (
+                    brand,
+                    region,
+                    form,
+                    currency,
+                    1 if enabled else 0,
+                    None if is_shopify is None else (1 if is_shopify else 0),
+                    collect_mode,
+                    probe_status,
+                    probe_ratio,
+                    probe_reason,
+                    now,
+                    sid,
+                ),
+            )
+            return sid
+        self.conn.execute(
+            """
+            INSERT INTO sites(
+              id, project_id, brand, region, base_url, form, currency, enabled,
+              is_shopify, collect_mode, probe_status, probe_ratio, probe_reason,
+              created_at, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                sid,
+                project_id,
+                brand,
+                region,
+                base_url,
+                form,
+                currency,
+                1 if enabled else 0,
+                None if is_shopify is None else (1 if is_shopify else 0),
+                collect_mode,
+                probe_status,
+                probe_ratio,
+                probe_reason,
+                now,
+                now,
+            ),
+        )
+        return sid
+
+    def list_sites(self, project_id: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM sites WHERE project_id=? ORDER BY brand, region",
+            (project_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_site(self, site_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM sites WHERE id=?", (site_id,)).fetchone()
+        return dict(row) if row else None
+
+    def update_site_probe(
+        self,
+        site_id: str,
+        *,
+        is_shopify: bool,
+        collect_mode: str | None,
+        probe_status: str,
+        probe_ratio: str,
+        probe_reason: str | None,
+        enabled: bool,
+        currency: str | None = None,
+    ) -> None:
+        self.conn.execute(
+            """
+            UPDATE sites SET is_shopify=?, collect_mode=?, probe_status=?, probe_ratio=?,
+              probe_reason=?, enabled=?, currency=COALESCE(?, currency), updated_at=?
+            WHERE id=?
+            """,
+            (
+                1 if is_shopify else 0,
+                collect_mode,
+                probe_status,
+                probe_ratio,
+                probe_reason,
+                1 if enabled else 0,
+                currency,
+                _utc_now(),
+                site_id,
+            ),
+        )
+
+    def create_job(
+        self,
+        *,
+        job_id: str | None = None,
+        project_id: str | None,
+        data_type: str,
+        status: str = "queued",
+        scope: dict[str, Any] | None = None,
+        reason: str | None = None,
+    ) -> str:
+        jid = job_id or _id()
+        now = _utc_now()
+        self.conn.execute(
+            """
+            INSERT INTO jobs(id, project_id, data_type, status, reason, scope_json, created_at, updated_at)
+            VALUES(?,?,?,?,?,?,?,?)
+            """,
+            (jid, project_id, data_type, status, reason, json.dumps(scope or {}, ensure_ascii=False), now, now),
+        )
+        return jid
+
+    def update_job(self, job_id: str, *, status: str, reason: str | None = None, started: bool = False, finished: bool = False) -> None:
+        now = _utc_now()
+        fields = ["status=?", "updated_at=?"]
+        args: list[Any] = [status, now]
+        if reason is not None:
+            fields.append("reason=?")
+            args.append(reason)
+        if started:
+            fields.append("started_at=?")
+            args.append(now)
+        if finished:
+            fields.append("finished_at=?")
+            args.append(now)
+        args.append(job_id)
+        self.conn.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id=?", args)
+
+    def claim_next_job(self) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM jobs WHERE status='queued' ORDER BY created_at LIMIT 1"
+        ).fetchone()
+        if not row:
+            return None
+        self.update_job(row["id"], status="running", started=True)
+        return dict(self.conn.execute("SELECT * FROM jobs WHERE id=?", (row["id"],)).fetchone())
+
+    def list_jobs(self, project_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        if project_id:
+            rows = self.conn.execute(
+                "SELECT * FROM jobs WHERE project_id=? ORDER BY created_at DESC LIMIT ?",
+                (project_id, limit),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def apply_price_facts(
+        self,
+        *,
+        project_id: str,
+        site_id: str,
+        business_date: str,
+        facts: Iterable[VariantPriceFact],
+    ) -> dict[str, int]:
+        """One short transaction: upsert product/variant/latest/daily; append events only on change."""
+        inserted_events = 0
+        upserted = 0
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            for fact in facts:
+                product_id, variant_id, prev = self._ensure_product_variant(project_id, site_id, fact)
+                changed = (
+                    prev is None
+                    or prev["price"] != fact.price
+                    or (prev["compare_at_price"] or None) != fact.compare_at_price
+                    or bool(prev["available"]) != fact.available
+                )
+                self.conn.execute(
+                    """
+                    INSERT INTO variant_latest(
+                      variant_id, project_id, site_id, price, compare_at_price, available,
+                      currency, captured_at, raw_payload_path, source_url
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(variant_id) DO UPDATE SET
+                      price=excluded.price,
+                      compare_at_price=excluded.compare_at_price,
+                      available=excluded.available,
+                      currency=excluded.currency,
+                      captured_at=excluded.captured_at,
+                      raw_payload_path=excluded.raw_payload_path,
+                      source_url=excluded.source_url
+                    """,
+                    (
+                        variant_id,
+                        project_id,
+                        site_id,
+                        fact.price,
+                        fact.compare_at_price,
+                        1 if fact.available else 0,
+                        fact.currency,
+                        fact.captured_at,
+                        fact.raw_payload_path,
+                        fact.source_url,
+                    ),
+                )
+                if changed:
+                    event_type = self._event_type(prev, fact)
+                    self.conn.execute(
+                        """
+                        INSERT INTO variant_events(
+                          variant_id, project_id, site_id, event_type, price, compare_at_price,
+                          available, currency, captured_at, raw_payload_path, detail
+                        ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                        """,
+                        (
+                            variant_id,
+                            project_id,
+                            site_id,
+                            event_type,
+                            fact.price,
+                            fact.compare_at_price,
+                            1 if fact.available else 0,
+                            fact.currency,
+                            fact.captured_at,
+                            fact.raw_payload_path,
+                            self._event_detail(prev, fact),
+                        ),
+                    )
+                    inserted_events += 1
+                self._upsert_daily(variant_id, project_id, site_id, business_date, fact)
+                upserted += 1
+            self.conn.execute("COMMIT")
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+        return {"upserted": upserted, "events": inserted_events}
+
+    def apply_page_batch(self, *, project_id: str, site_id: str, business_date: str, batch: PageBatch) -> dict[str, int]:
+        return self.apply_price_facts(
+            project_id=project_id,
+            site_id=site_id,
+            business_date=business_date,
+            facts=batch.facts,
+        )
+
+    def list_latest_skus(self, project_id: str, site_id: str | None = None) -> list[dict[str, Any]]:
+        sql = """
+          SELECT v.id AS variant_id, v.sku, v.ever_available, v.source_variant_id,
+                 p.handle, p.title, p.vendor, p.product_type, p.featured_image, p.tags,
+                 s.brand, s.region, s.base_url, s.id AS site_id,
+                 l.price, l.compare_at_price, l.available, l.currency, l.captured_at, l.source_url
+          FROM variant_latest l
+          JOIN variants v ON v.id = l.variant_id
+          JOIN products p ON p.id = v.product_id
+          JOIN sites s ON s.id = l.site_id
+          WHERE l.project_id = ?
+        """
+        args: list[Any] = [project_id]
+        if site_id:
+            sql += " AND l.site_id = ?"
+            args.append(site_id)
+        sql += " ORDER BY p.title, v.sku"
+        return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+
+    def get_variant_detail(self, project_id: str, variant_id: str) -> dict[str, Any] | None:
+        rows = self.list_latest_skus(project_id)
+        latest = next((r for r in rows if r["variant_id"] == variant_id), None)
+        if not latest:
+            return None
+        events = self.conn.execute(
+            """
+            SELECT event_type, price, compare_at_price, available, currency, captured_at, detail
+            FROM variant_events WHERE variant_id=? ORDER BY captured_at DESC LIMIT 50
+            """,
+            (variant_id,),
+        ).fetchall()
+        daily = self.conn.execute(
+            """
+            SELECT business_date, min_effective_price, currency, available_any
+            FROM variant_daily WHERE variant_id=? ORDER BY business_date DESC LIMIT 90
+            """,
+            (variant_id,),
+        ).fetchall()
+        return {
+            "latest": latest,
+            "events": [dict(e) for e in events],
+            "daily": [dict(d) for d in daily],
+        }
+
+    def count_table(self, table: str) -> int:
+        return int(self.conn.execute(f"SELECT COUNT(*) AS c FROM {table}").fetchone()["c"])
+
+    def _ensure_product_variant(
+        self, project_id: str, site_id: str, fact: VariantPriceFact
+    ) -> tuple[str, str, dict[str, Any] | None]:
+        now = _utc_now()
+        prod = self.conn.execute(
+            "SELECT id FROM products WHERE site_id=? AND handle=?",
+            (site_id, fact.handle),
+        ).fetchone()
+        if prod:
+            product_id = prod["id"]
+            self.conn.execute(
+                """
+                UPDATE products SET title=?, vendor=?, product_type=?, tags=?, featured_image=?,
+                  source_url=?, updated_at=? WHERE id=?
+                """,
+                (
+                    fact.title,
+                    fact.vendor,
+                    fact.product_type,
+                    json.dumps(fact.tags or [], ensure_ascii=False),
+                    fact.featured_image,
+                    fact.source_url,
+                    now,
+                    product_id,
+                ),
+            )
+        else:
+            product_id = _id()
+            self.conn.execute(
+                """
+                INSERT INTO products(
+                  id, project_id, site_id, handle, title, vendor, product_type, tags,
+                  featured_image, source_url, updated_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    product_id,
+                    project_id,
+                    site_id,
+                    fact.handle,
+                    fact.title,
+                    fact.vendor,
+                    fact.product_type,
+                    json.dumps(fact.tags or [], ensure_ascii=False),
+                    fact.featured_image,
+                    fact.source_url,
+                    now,
+                ),
+            )
+
+        src_vid = str(fact.variant_id)
+        var = self.conn.execute(
+            "SELECT id, ever_available FROM variants WHERE site_id=? AND source_variant_id=?",
+            (site_id, src_vid),
+        ).fetchone()
+        ever = 1 if fact.available else 0
+        if var:
+            variant_id = var["id"]
+            ever = 1 if (var["ever_available"] or fact.available) else 0
+            self.conn.execute(
+                """
+                UPDATE variants SET sku=?, option_values=?, ever_available=?, product_id=?, updated_at=?
+                WHERE id=?
+                """,
+                (
+                    fact.sku,
+                    json.dumps(fact.option_values or {}, ensure_ascii=False),
+                    ever,
+                    product_id,
+                    now,
+                    variant_id,
+                ),
+            )
+        else:
+            variant_id = _id()
+            self.conn.execute(
+                """
+                INSERT INTO variants(
+                  id, project_id, site_id, product_id, source_variant_id, sku, option_values,
+                  ever_available, updated_at
+                ) VALUES(?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    variant_id,
+                    project_id,
+                    site_id,
+                    product_id,
+                    src_vid,
+                    fact.sku,
+                    json.dumps(fact.option_values or {}, ensure_ascii=False),
+                    ever,
+                    now,
+                ),
+            )
+
+        prev_row = self.conn.execute(
+            "SELECT price, compare_at_price, available FROM variant_latest WHERE variant_id=?",
+            (variant_id,),
+        ).fetchone()
+        prev = dict(prev_row) if prev_row else None
+        return product_id, variant_id, prev
+
+    def _upsert_daily(
+        self,
+        variant_id: str,
+        project_id: str,
+        site_id: str,
+        business_date: str,
+        fact: VariantPriceFact,
+    ) -> None:
+        now = _utc_now()
+        row = self.conn.execute(
+            "SELECT min_effective_price, available_any FROM variant_daily WHERE variant_id=? AND business_date=?",
+            (variant_id, business_date),
+        ).fetchone()
+        effective = fact.price if fact.available else None
+        if row is None:
+            self.conn.execute(
+                """
+                INSERT INTO variant_daily(
+                  variant_id, project_id, site_id, business_date, min_effective_price,
+                  currency, available_any, updated_at
+                ) VALUES(?,?,?,?,?,?,?,?)
+                """,
+                (
+                    variant_id,
+                    project_id,
+                    site_id,
+                    business_date,
+                    effective,
+                    fact.currency,
+                    1 if fact.available else 0,
+                    now,
+                ),
+            )
+            return
+        min_price = row["min_effective_price"]
+        if effective is not None:
+            if min_price is None or effective < min_price:
+                min_price = effective
+        available_any = 1 if (row["available_any"] or fact.available) else 0
+        self.conn.execute(
+            """
+            UPDATE variant_daily SET min_effective_price=?, currency=?, available_any=?, updated_at=?
+            WHERE variant_id=? AND business_date=?
+            """,
+            (min_price, fact.currency, available_any, now, variant_id, business_date),
+        )
+
+    @staticmethod
+    def _event_type(prev: dict[str, Any] | None, fact: VariantPriceFact) -> str:
+        if prev is None:
+            return "新品" if fact.available else "首次入库"
+        if bool(prev["available"]) and not fact.available:
+            return "下架"
+        if (not bool(prev["available"])) and fact.available:
+            return "恢复可售"
+        if fact.price < prev["price"]:
+            return "降价"
+        if fact.price > prev["price"]:
+            return "涨价"
+        return "变更"
+
+    @staticmethod
+    def _event_detail(prev: dict[str, Any] | None, fact: VariantPriceFact) -> str:
+        if prev is None:
+            return f"{fact.price}"
+        return f"{prev['price']}→{fact.price}"

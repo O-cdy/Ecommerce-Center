@@ -1,0 +1,1684 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一期布局示意图</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 13px/1.45 var(--si-font); color: var(--si-ink); background: #cfd8e6; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--si-accent); }
+  [hidden] { display: none !important; }
+
+  /* Preview control strip */
+  .preview-bar {
+    position: relative;
+    z-index: 40;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    padding: 8px 10px;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-bottom: 1px solid #334155;
+  }
+  .preview-bar.is-collapsed { padding: 4px 10px; }
+  .preview-bar.is-collapsed .preview-body { display: none; }
+  .preview-toggle {
+    border: 1px solid #475569;
+    background: #1e293b;
+    color: #e2e8f0;
+    border-radius: var(--si-radius-sm);
+    width: 34px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+  }
+  .preview-body {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    flex: 1;
+  }
+  .seg {
+    display: inline-flex;
+    border: 1px solid #475569;
+    border-radius: var(--si-radius-sm);
+    overflow: hidden;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: #cbd5e1;
+    padding: 5px 9px;
+  }
+  .seg button[aria-pressed="true"] {
+    background: #e2e8f0;
+    color: #0f172a;
+    font-weight: 650;
+  }
+  .preview-label { color: #94a3b8; font-size: 12px; }
+  .preview-check {
+    display: none;
+    margin-left: auto;
+    color: #94a3b8;
+    font-size: 12px;
+  }
+
+  /* App viewport */
+  .app-root {
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .app-root.preview-collapsed .viewport-shell { height: 100%; }
+  .viewport-shell {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    overflow: hidden;
+    background: var(--si-paper);
+  }
+  .app-root[data-host="rail-expanded"] { --rail-w: var(--si-rail-expanded); }
+  .app-root[data-host="rail-collapsed"] { --rail-w: var(--si-rail-collapsed); }
+  /* Hide rail without leaving a 0px first track that can swallow #product-pane */
+  .app-root[data-host="standalone"] .viewport-shell,
+  .app-root[data-host="export"] .viewport-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .platform-rail {
+    background: var(--si-platform);
+    color: var(--si-platform-ink);
+    border-right: 1px solid #243041;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 12px 8px;
+    min-width: 0;
+  }
+  .app-root[data-host="standalone"] .platform-rail,
+  .app-root[data-host="export"] .platform-rail { display: none; }
+  .app-root[data-host="rail-collapsed"] .platform-rail { align-items: center; padding: 12px 4px; }
+  .app-root[data-host="rail-collapsed"] .platform-rail .rail-name { display: none; }
+  .rail-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border: 0;
+    background: transparent;
+    color: var(--si-platform-muted);
+    border-radius: var(--si-radius-md);
+    padding: 8px;
+    text-align: left;
+  }
+  .rail-item.on {
+    background: var(--si-platform-on);
+    color: var(--si-platform-ink);
+    box-shadow: inset 3px 0 0 var(--si-accent);
+  }
+  .rail-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: #1e293b;
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .rail-name { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+
+  .product-pane {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+    background: var(--si-paper);
+  }
+
+  /* Boundary highlight overlay mode */
+  .boundary-on .zone-shell { outline: 2px dashed var(--si-shell-line); outline-offset: -2px; background-image: linear-gradient(var(--si-shell), var(--si-shell)); }
+  .boundary-on .zone-board { outline: 2px dashed var(--si-board-line); outline-offset: -2px; }
+  .boundary-on .zone-admin { outline: 2px dashed var(--si-admin-line); outline-offset: -2px; background-image: linear-gradient(var(--si-admin), var(--si-admin)); }
+  .boundary-badge {
+    display: none;
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    left: auto;
+    bottom: auto;
+    z-index: 5;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 999px;
+    pointer-events: none;
+    background: rgba(15, 23, 42, 0.78);
+    color: #fff;
+  }
+  .zone-shell > .boundary-badge {
+    top: 50%;
+    right: 52px;
+    transform: translateY(-50%);
+  }
+  #boundary-toggle {
+    background: #1e293b;
+    color: #e2e8f0;
+    border: 1px solid #64748b;
+  }
+  #boundary-toggle[aria-pressed="true"] {
+    background: #fde68a;
+    color: #78350f;
+    border-color: #f59e0b;
+  }
+  .boundary-on .zone-shell > .boundary-badge,
+  .boundary-on .zone-board > .boundary-badge,
+  .boundary-on .zone-admin > .boundary-badge { display: inline-block; }
+  .app-root.boundary-on #preview-bar .preview-check { display: inline; }
+
+  .icon-btn {
+    width: var(--si-icon-btn-size);
+    height: var(--si-icon-btn-size);
+    border: 1px solid var(--si-icon-btn-border);
+    border-radius: var(--si-icon-btn-radius);
+    background: transparent;
+    display: inline-grid;
+    place-items: center;
+    color: var(--si-ink);
+    flex: 0 0 auto;
+  }
+  .icon-btn:hover { background: var(--si-soft); }
+  .icon-btn svg { width: 16px; height: 16px; }
+  .icon-btn[aria-pressed="true"] { background: var(--si-accent-soft); border-color: #93b4f5; color: var(--si-accent); }
+
+  .chip, .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-radius: 999px;
+    border: 1px solid var(--si-line);
+    padding: 2px 8px;
+    font-size: 11px;
+    background: var(--si-surface);
+    white-space: nowrap;
+  }
+  .pill.ok { color: var(--si-ok); background: var(--si-ok-soft); border-color: #86efac; }
+  .pill.bad { color: var(--si-bad); background: var(--si-bad-soft); border-color: #fecaca; }
+  .pill.warn { color: var(--si-warn); background: var(--si-warn-soft); border-color: #fdba74; }
+  .pill.info { color: var(--si-info); background: var(--si-info-soft); border-color: #bfdbfe; }
+  .pill.mute { color: var(--si-muted); background: var(--si-soft); }
+  .pill.reserve { color: var(--si-reserve); background: var(--si-reserve-soft); border-style: dashed; border-color: var(--si-reserve-line); }
+
+  .topbar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--si-topbar-gap);
+    flex-wrap: nowrap;
+    height: var(--si-topbar-h);
+    min-height: var(--si-topbar-h);
+    max-height: var(--si-topbar-h);
+    padding: var(--si-topbar-pad-y) var(--si-topbar-pad-x);
+    box-sizing: border-box;
+    background: var(--si-topbar-bg);
+    border-bottom: 1px solid var(--si-topbar-border);
+    overflow: hidden;
+  }
+  .brand-block {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .brand-title {
+    font-size: var(--si-title-size);
+    font-weight: var(--si-title-weight);
+    color: var(--si-ink);
+    white-space: nowrap;
+  }
+  .brand-sub {
+    font-size: var(--si-subtitle-size);
+    color: var(--si-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chrome-seg {
+    display: inline-flex;
+    align-items: center;
+    background: var(--si-seg-bg);
+    border-radius: var(--si-seg-radius);
+    padding: 2px;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .chrome-seg label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    font-size: 12px;
+    color: var(--si-muted);
+    white-space: nowrap;
+  }
+  .chrome-seg select {
+    border: 0;
+    background: transparent;
+    font-size: 12px;
+    color: var(--si-ink);
+    max-width: 9rem;
+  }
+  .chrome-seg .seg-divider {
+    width: 1px;
+    align-self: stretch;
+    background: #c9d4e4;
+    margin: 4px 0;
+  }
+  .topbar-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    flex: 0 0 auto;
+  }
+  .muted { color: var(--si-muted); }
+  .mono { font-family: var(--si-mono); font-size: 12px; }
+  .spacer { flex: 1 1 auto; }
+  .field-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--si-line);
+    border-radius: var(--si-radius-sm);
+    background: var(--si-surface);
+    padding: 4px 8px;
+  }
+  .field-inline select, .field-inline input {
+    border: 0;
+    background: transparent;
+    min-width: 0;
+    max-width: 12rem;
+  }
+  .app-root[data-host="export"] #shell-project-wrap { display: none; }
+  .app-root[data-host="export"] #shell-project-divider { display: none; }
+
+  .btn {
+    border: 1px solid var(--si-line);
+    border-radius: var(--si-radius-sm);
+    background: var(--si-surface);
+    padding: 6px 10px;
+  }
+  .btn.primary { background: var(--si-ink); color: #fff; border-color: var(--si-ink); }
+  .btn.ghost { background: transparent; }
+
+  .error-banner {
+    margin: 8px 12px 0;
+    border: 1px solid #fecaca;
+    background: var(--si-bad-soft);
+    color: var(--si-bad);
+    border-radius: var(--si-radius-md);
+    padding: 8px 10px;
+  }
+
+  .board-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  #board-content {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+    padding: 8px 12px 0;
+  }
+  .kpi {
+    border: 1px solid var(--si-line);
+    border-radius: var(--si-radius-md);
+    background: var(--si-surface);
+    padding: 10px;
+    text-align: left;
+    box-shadow: var(--si-shadow);
+  }
+  .kpi .k { color: var(--si-muted); font-size: 11px; }
+  .kpi .v { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  .kpi .s { color: var(--si-muted); font-size: 11px; margin-top: 2px; }
+  .kpi[aria-pressed="true"] { outline: 2px solid var(--si-accent); outline-offset: 1px; }
+
+  .insight-wrap { padding: 8px 12px 0; flex: none; }
+  .kpi-row { flex: none; }
+  .insight-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.9fr);
+    gap: 8px;
+  }
+  .card {
+    border: 1px solid var(--si-line);
+    border-radius: var(--si-radius-md);
+    background: var(--si-surface);
+    padding: 10px;
+    box-shadow: var(--si-shadow);
+    min-width: 0;
+  }
+  .card h3 { margin: 0 0 8px; font-size: 12px; color: var(--si-muted); }
+  .event-list { display: grid; gap: 6px; max-height: 148px; overflow: auto; }
+  .event-item {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    border: 1px solid var(--si-soft);
+    border-radius: var(--si-radius-sm);
+    padding: 6px 8px;
+    background: #fbfcfe;
+    cursor: pointer;
+  }
+  .bars { display: flex; align-items: flex-end; gap: 8px; height: 110px; }
+  .bars i { flex: 1; display: block; border-radius: 6px 6px 0 0; background: #93c5fd; border: 1px solid #60a5fa; }
+  .chart {
+    height: 110px;
+    border-radius: var(--si-radius-sm);
+    border: 1px dashed var(--si-line);
+    background:
+      linear-gradient(180deg, transparent 59%, var(--si-line) 59%, var(--si-line) 60%, transparent 60%),
+      repeating-linear-gradient(90deg, transparent, transparent 18px, rgba(0,0,0,.03) 18px, rgba(0,0,0,.03) 19px);
+    position: relative;
+  }
+  .chart svg { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); }
+
+  .list-panel {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 8px 12px 12px;
+    gap: 8px;
+  }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .table-shell {
+    flex: 1;
+    min-height: 0;
+    border: 1px solid var(--si-line);
+    border-radius: var(--si-radius-md);
+    background: var(--si-surface);
+    overflow: auto;
+  }
+  table.sku-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 12px;
+  }
+  .sku-table th, .sku-table td {
+    border-bottom: 1px solid var(--si-soft);
+    padding: 8px 10px;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .sku-table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--si-soft);
+    font-weight: 650;
+  }
+  .sku-table tr { cursor: pointer; }
+  .sku-table tr:hover td { background: #f3f8ff; }
+  .sku-table tr.is-active td { background: var(--si-accent-soft); }
+  .thumb {
+    width: 28px; height: 28px; border-radius: 6px;
+    border: 1px solid var(--si-line); background: var(--si-soft);
+    display: inline-block; vertical-align: middle;
+  }
+  .pager {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    color: var(--si-muted);
+    font-size: 12px;
+  }
+
+  .card-list { display: none; gap: 8px; }
+  .sku-card {
+    border: 1px solid var(--si-line);
+    border-radius: var(--si-radius-md);
+    background: var(--si-surface);
+    padding: 10px;
+    display: grid;
+    gap: 6px;
+  }
+  .sku-card .row { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+
+  .skeleton .kpi .v,
+  .skeleton .kpi .k,
+  .skeleton .event-item,
+  .skeleton .bars,
+  .skeleton .chart,
+  .skeleton .sku-table td {
+    color: transparent !important;
+    background: linear-gradient(90deg, #e8eef6, #f8fafc, #e8eef6) !important;
+    background-size: 200% 100%;
+    animation: shimmer 1.2s linear infinite;
+    border-radius: 6px;
+  }
+  @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+  .empty-state {
+    flex: 1;
+    min-height: 0;
+    margin: 8px 12px 12px;
+    border: 1px dashed var(--si-line-strong);
+    border-radius: var(--si-radius-lg);
+    background: var(--si-surface);
+    display: grid;
+    place-items: center;
+    text-align: center;
+    padding: 24px;
+    color: var(--si-muted);
+  }
+
+  /* Drawer: fixed so narrow scroll does not leave header off-screen */
+  .drawer-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.28);
+    z-index: 45;
+  }
+  .drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(var(--si-drawer), 100vw);
+    background: var(--si-surface);
+    border-left: 1px solid var(--si-line);
+    box-shadow: var(--si-shadow);
+    z-index: 46;
+    display: flex;
+    flex-direction: column;
+    transform: translateX(100%);
+    transition: transform .18s ease;
+    pointer-events: none;
+  }
+  .drawer.open {
+    transform: translateX(0);
+    pointer-events: auto;
+  }
+  .th-sort {
+    cursor: pointer;
+    user-select: none;
+  }
+  .th-sort:hover { color: var(--si-accent); }
+  .seg-soft {
+    display: inline-flex;
+    border: 1px solid var(--si-line);
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--si-surface);
+  }
+  .seg-soft button {
+    border: 0;
+    background: transparent;
+    padding: 4px 10px;
+    color: var(--si-muted);
+  }
+  .seg-soft button[aria-pressed="true"] {
+    background: var(--si-ink);
+    color: #fff;
+  }
+  .discover-box {
+    border: 1px solid var(--si-line);
+    border-radius: var(--si-radius-md);
+    background: var(--si-surface);
+    padding: 12px;
+    display: grid;
+    gap: 10px;
+  }
+  .candidate-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: start;
+    border: 1px solid var(--si-soft);
+    border-radius: var(--si-radius-sm);
+    padding: 8px 10px;
+  }
+  .drawer-head {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 10px 12px; border-bottom: 1px solid var(--si-line);
+  }
+  .drawer-body {
+    flex: 1; min-height: 0; overflow: auto; padding: 12px; display: grid; gap: 10px;
+  }
+  .price-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .trace {
+    font-family: var(--si-mono);
+    font-size: 11px;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: var(--si-radius-md);
+    padding: 10px;
+    overflow: auto;
+  }
+
+  /* Admin */
+  .admin-stage {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .admin-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 12px 0;
+  }
+  .admin-tabs button {
+    border: 1px solid var(--si-line);
+    background: var(--si-surface);
+    border-radius: 999px;
+    padding: 6px 12px;
+  }
+  .admin-tabs button[aria-pressed="true"] {
+    background: var(--si-ink);
+    color: #fff;
+    border-color: var(--si-ink);
+  }
+  .admin-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 10px 12px 12px;
+    display: grid;
+    gap: 10px;
+    align-content: start;
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .field { display: grid; gap: 4px; font-size: 12px; }
+  .field input, .field select, .field textarea {
+    border: 1px solid var(--si-line);
+    border-radius: var(--si-radius-sm);
+    padding: 7px 8px;
+    background: var(--si-surface);
+    width: 100%;
+  }
+  .field textarea { min-height: 88px; resize: vertical; }
+  .url-cell { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; }
+  .url-cell code { overflow: hidden; text-overflow: ellipsis; }
+  .admin-table-wrap {
+    border: 1px solid var(--si-line);
+    border-radius: var(--si-radius-md);
+    background: var(--si-surface);
+    overflow: auto;
+  }
+  .admin-table-wrap table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .admin-table-wrap th, .admin-table-wrap td {
+    border-bottom: 1px solid var(--si-soft);
+    padding: 8px 10px;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .admin-table-wrap th { background: var(--si-soft); position: sticky; top: 0; }
+  .admin-cards { display: none; gap: 8px; }
+
+  .reserve-slot {
+    border: 1px dashed var(--si-reserve-line);
+    background: var(--si-reserve-soft);
+    color: var(--si-reserve);
+    border-radius: var(--si-radius-md);
+    padding: 8px 10px;
+  }
+
+  /* Desktop locked viewport scrolling ownership */
+  @media (min-width: 1100px) {
+    .app-root:not(.page-scroll) .board-stage,
+    .app-root:not(.page-scroll) .admin-stage { overflow: hidden; }
+  }
+
+  /* Narrow: page scroll, cards instead of clipped tables */
+  @media (max-width: 1099px) {
+    html, body { overflow: auto; height: auto; }
+    .app-root { height: auto; min-height: 100dvh; overflow: visible; }
+    .viewport-shell { min-height: calc(100dvh - var(--preview-h, 52px)); height: auto; overflow: visible; }
+    .product-pane, .board-stage, #board-content, .admin-stage, .list-panel { overflow: visible; height: auto; min-height: 0; }
+    .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .insight-grid, .grid-2, .grid-3, .price-grid { grid-template-columns: minmax(0, 1fr); }
+    .table-shell, .admin-table-wrap { display: none; }
+    .card-list, .admin-cards { display: grid; }
+    .drawer { width: 100vw; max-width: 100vw; }
+    .candidate-row { grid-template-columns: auto minmax(0, 1fr); }
+    .app-root[data-host="rail-expanded"] { --rail-w: 56px; }
+    .app-root[data-host="standalone"] .viewport-shell,
+    .app-root[data-host="export"] .viewport-shell {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .app-root[data-host="rail-expanded"] .rail-name { display: none; }
+    .app-root[data-host="rail-expanded"] .platform-rail { align-items: center; padding: 12px 4px; }
+    .topbar { gap: 8px; padding: 8px 10px; }
+    .brand-sub { display: none; }
+    .chrome-seg label { padding: 4px 6px; }
+    #fx-meta { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app-root" id="app-root" data-host="rail-expanded" data-view="board" data-state="normal">
+  <div class="preview-bar" id="preview-bar">
+    <button type="button" class="preview-toggle" id="preview-fold" title="折叠预览控制条，进入全屏体验" aria-label="折叠预览控制条">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    <div class="preview-body">
+      <span class="preview-label">宿主</span>
+      <div class="seg" role="group" aria-label="外部宿主态">
+        <button type="button" data-host="rail-expanded" aria-pressed="true">底座侧栏展开</button>
+        <button type="button" data-host="rail-collapsed" aria-pressed="false">底座侧栏收起</button>
+        <button type="button" data-host="standalone" aria-pressed="false">独立 8767</button>
+        <button type="button" data-host="export" aria-pressed="false">仅看板外发</button>
+      </div>
+      <span class="preview-label">产品面</span>
+      <div class="seg" role="group" aria-label="产品面">
+        <button type="button" data-view="board" aria-pressed="true">看板</button>
+        <button type="button" data-view="admin" aria-pressed="false">管理后台</button>
+      </div>
+      <span class="preview-label">数据态</span>
+      <div class="seg" role="group" aria-label="数据状态机">
+        <button type="button" data-state="normal" aria-pressed="true">正常</button>
+        <button type="button" data-state="loading" aria-pressed="false">加载骨架</button>
+        <button type="button" data-state="empty" aria-pressed="false">空态</button>
+        <button type="button" data-state="error" aria-pressed="false">非破坏报错</button>
+      </div>
+      <button type="button" class="btn" id="boundary-toggle" title="架构边界高亮" aria-pressed="false">边界叠层</button>
+      <span class="preview-check">自检：1920 / 1440 / 1366 列表内滚 15 行 · 390 卡片零裁切</span>
+    </div>
+  </div>
+
+  <div class="viewport-shell" id="viewport-shell">
+    <aside class="platform-rail" aria-label="底座产品侧栏（模拟）">
+      <button type="button" class="rail-item">
+        <span class="rail-icon" aria-hidden="true">N</span>
+        <span class="rail-name">Global News Central</span>
+      </button>
+      <button type="button" class="rail-item on">
+        <span class="rail-icon" aria-hidden="true">S</span>
+        <span class="rail-name" data-display-name>shop-intel</span>
+      </button>
+    </aside>
+
+    <main class="product-pane" id="product-pane">
+      <!-- single 56px chrome: shell + board controls -->
+      <header class="topbar zone-shell" id="shell-topbar">
+        <span class="boundary-badge">web/shell/</span>
+        <div class="brand-block">
+          <strong class="brand-title" data-display-name>shop-intel</strong>
+          <span class="brand-sub" id="shell-project-label">便携储能</span>
+        </div>
+        <div class="chrome-seg" id="chrome-seg" title="项目切换与展示口径">
+          <label id="shell-project-wrap">项目
+            <select id="shell-project" aria-label="当前项目">
+              <option value="portable-ess">便携储能</option>
+              <option value="peripherals">外设</option>
+            </select>
+          </label>
+          <span class="seg-divider" id="shell-project-divider" aria-hidden="true"></span>
+          <label>口径
+            <select id="fx-mode" aria-label="价格展示口径">
+              <option value="base">USD</option>
+              <option value="native">原币种</option>
+            </select>
+          </label>
+        </div>
+        <span class="pill mute" id="fx-meta">汇率：系统默认 · 2026-12-16 · v2026.12.16</span>
+        <div class="topbar-actions">
+          <button type="button" class="icon-btn" id="toggle-insight" title="折叠异动/分布/趋势" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="refresh-board" title="刷新（示意）">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="go-admin" title="打开管理后台">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="18" cy="17" r="2.5"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="error-banner" id="error-banner" hidden>采集写冲突：站点 JP 本次保存失败（database is locked）。下方仍是上一份成功列表，未清空。</div>
+
+      <!-- BOARD -->
+      <section class="board-stage zone-board" id="board-stage">
+        <span class="boundary-badge">web/board/</span>
+
+        <div id="board-content">
+          <div class="kpi-row" id="kpi-row"></div>
+          <div class="insight-wrap" id="insight-wrap">
+            <div class="insight-grid">
+              <div class="card">
+                <h3>异动流</h3>
+                <div class="event-list" id="event-list"></div>
+              </div>
+              <div class="card">
+                <h3>品牌 × 降价分布</h3>
+                <div class="bars" aria-hidden="true"><i style="height:78%"></i><i style="height:56%"></i><i style="height:42%"></i><i style="height:30%"></i></div>
+              </div>
+              <div class="card">
+                <h3>项目均价趋势（按日汇总）</h3>
+                <div class="chart" id="trend-chart" aria-hidden="true">
+                  <svg viewBox="0 0 100 40" preserveAspectRatio="none"><polyline id="trend-line" fill="none" stroke="#2f6fed" stroke-width="1.6" points="0,28 20,24 40,26 60,18 80,16 100,12"></polyline></svg>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="list-panel">
+            <div class="filters" id="filter-bar"></div>
+            <div class="table-shell" id="table-shell">
+              <table class="sku-table">
+                <thead>
+                  <tr>
+                    <th></th>
+                    <th>产品</th>
+                    <th>变体 / SKU</th>
+                    <th>品牌</th>
+                    <th>站点</th>
+                    <th class="th-sort" data-sort="price" title="点击切换升降序">到手价</th>
+                    <th>划线价</th>
+                    <th>可售</th>
+                    <th class="th-sort" data-sort="delta" title="点击切换升降序">日变幅(原币)</th>
+                  </tr>
+                </thead>
+                <tbody id="sku-tbody"></tbody>
+              </table>
+            </div>
+            <div class="card-list" id="sku-cards"></div>
+            <div class="pager">
+              <span id="pager-text">共 15 条 · 第 1 / 1 页</span>
+              <span>
+                <button type="button" class="btn" disabled>上一页</button>
+                <button type="button" class="btn" disabled>下一页</button>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="empty-state" id="board-empty" hidden>
+          <div>
+            <strong>这个项目还没有可展示的 SKU</strong>
+            <p>去管理后台添加品牌站点并完成探测；或等待首次采集成功。看板不会编造数据。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ADMIN -->
+      <section class="admin-stage zone-admin" id="admin-stage" hidden>
+        <span class="boundary-badge">web/admin/</span>
+        <div class="topbar" id="admin-context">
+          <div class="brand-block">
+            <button type="button" class="icon-btn" id="back-board" title="返回看板">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 6l-6 6 6 6"/></svg>
+            </button>
+            <strong class="brand-title">管理后台</strong>
+            <span class="brand-sub" id="admin-project-label">便携储能</span>
+          </div>
+          <div class="chrome-seg" title="AdminContext：站点与汇率跟当前操作项目">
+            <label>操作项目
+              <select id="admin-project" aria-label="当前操作项目">
+                <option value="portable-ess">便携储能</option>
+                <option value="peripherals">外设</option>
+              </select>
+            </label>
+          </div>
+          <div class="topbar-actions">
+            <span class="pill mute">无登录 · 本机</span>
+          </div>
+        </div>
+        <div class="admin-tabs" role="tablist" aria-label="管理分段">
+          <button type="button" data-admin="projects" aria-pressed="true">项目</button>
+          <button type="button" data-admin="sites" aria-pressed="false">品牌站点 / 探测</button>
+          <button type="button" data-admin="fx" aria-pressed="false">汇率标准</button>
+          <button type="button" data-admin="jobs" aria-pressed="false">采集任务</button>
+        </div>
+        <div class="admin-body" id="admin-body"></div>
+      </section>
+
+      <!-- SKU DRAWER -->
+      <div class="drawer-mask" id="drawer-mask" hidden></div>
+      <aside class="drawer" id="sku-drawer" aria-hidden="true">
+        <div class="drawer-head">
+          <button type="button" class="icon-btn" id="drawer-prev" title="上一条">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 6l-6 6 6 6"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="drawer-next" title="下一条">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <div>
+            <strong id="drawer-title">SKU</strong>
+            <div class="muted mono" id="drawer-sub"></div>
+          </div>
+          <span class="spacer"></span>
+          <button type="button" class="icon-btn" id="drawer-close" title="关闭 (Esc)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+        <div class="drawer-body" id="drawer-body"></div>
+      </aside>
+    </main>
+  </div>
+</div>
+
+<script>
+(function () {
+  var CONFIG = { display_name: "shop-intel" };
+
+  var PROJECTS = {
+    "portable-ess": {
+      name: "便携储能",
+      fxMode: "system",
+      fxMeta: "汇率：系统默认 · 2026-12-16 · v2026.12.16",
+      fxTable: "USD=1\nCNY=7.12\nEUR=0.92\nJPY=154.3",
+      sites: [
+        { brand: "EcoFlow", region: "US", url: "https://us.ecoflow.com", form: "子域名", shopify: true, mode: "products.js", ratio: "pass", probe: "成功", currency: "USD", enabled: true },
+        { brand: "Bluetti", region: "EU", url: "https://eu.bluettipower.com", form: "子域名", shopify: true, mode: "products.js", ratio: "pass", probe: "成功", currency: "EUR", enabled: true },
+        { brand: "Jackery", region: "JP", url: "https://jp.jackery.com", form: "子域名", shopify: true, mode: "待确认", ratio: "fail", probe: "口径未确认 · 停采", currency: "JPY", enabled: false },
+        { brand: "Anker", region: "DE", url: "https://www.anker.com/de", form: "子路径", shopify: true, mode: "products.js", ratio: "pass", probe: "成功", currency: "EUR", enabled: true }
+      ],
+      jobs: [
+        { id: "daily-full", scope: "全部启用", type: "价格", status: "成功", reason: "—", time: "06:00" },
+        { id: "manual-041", scope: "便携储能 / 3 站", type: "价格", status: "运行中", reason: "—", time: "15:20" },
+        { id: "manual-040", scope: "便携储能 / 1 站", type: "SEO", status: "未执行", reason: "一期 SEO 空实现", time: "14:02" },
+        { id: "manual-039", scope: "便携储能 / JP", type: "价格", status: "失败", reason: "口径未确认", time: "11:18" }
+      ],
+      trend: {
+        "7": "0,22 20,20 40,18 60,16 80,14 100,12",
+        "30": "0,28 20,24 40,26 60,18 80,16 100,12",
+        "90": "0,30 20,27 40,22 60,25 80,18 100,14"
+      }
+    },
+    "peripherals": {
+      name: "外设",
+      fxMode: "custom",
+      fxMeta: "汇率：自定义表 · vuser-2026-12-10",
+      fxTable: "USD=1\nCNY=7.05\nEUR=0.91\nJPY=152.0",
+      sites: [
+        { brand: "Keychron", region: "US", url: "https://www.keychron.com", form: "独立域", shopify: true, mode: "products.js", ratio: "pass", probe: "成功", currency: "USD", enabled: true },
+        { brand: "IQUNIX", region: "US", url: "https://iqunix.com", form: "独立域", shopify: true, mode: "products.js", ratio: "pass", probe: "成功", currency: "USD", enabled: true }
+      ],
+      jobs: [
+        { id: "daily-full", scope: "全部启用", type: "价格", status: "成功", reason: "—", time: "06:05" },
+        { id: "manual-012", scope: "外设 / 2 站", type: "价格", status: "成功", reason: "—", time: "12:40" },
+        { id: "manual-011", scope: "外设 / 1 站", type: "SEO", status: "未执行", reason: "一期 SEO 空实现", time: "11:02" }
+      ],
+      trend: {
+        "7": "0,18 20,17 40,19 60,15 80,14 100,13",
+        "30": "0,24 20,22 40,20 60,19 80,17 100,15",
+        "90": "0,26 20,24 40,23 60,21 80,19 100,16"
+      }
+    }
+  };
+
+  var DISCOVER_DEMO = {
+    "ecoflow.com": [
+      { url: "https://us.ecoflow.com", form: "子域名", region: "US", currency: "USD", shopify: true, ratio: "pass" },
+      { url: "https://eu.ecoflow.com", form: "子域名", region: "EU", currency: "EUR", shopify: true, ratio: "pass" },
+      { url: "https://www.ecoflow.com/de", form: "子路径", region: "DE", currency: "EUR", shopify: true, ratio: "pass" },
+      { url: "https://www.ecoflow.com/uk", form: "子路径", region: "UK", currency: "GBP", shopify: true, ratio: "pass" },
+      { url: "https://jp.ecoflow.com", form: "子域名", region: "JP", currency: "JPY", shopify: true, ratio: "fail" }
+    ],
+    "keychron.com": [
+      { url: "https://www.keychron.com", form: "独立域", region: "US", currency: "USD", shopify: true, ratio: "pass" },
+      { url: "https://www.keychron.com/eu", form: "子路径", region: "EU", currency: "EUR", shopify: true, ratio: "pass" },
+      { url: "https://www.keychron.com/de", form: "子路径", region: "DE", currency: "EUR", shopify: true, ratio: "pass" }
+    ]
+  };
+
+  var SKUS = {
+    "portable-ess": [
+      { id: "s1", product: "DELTA 2", variant: "Standard · EF-D2", handle: "delta-2", brand: "EcoFlow", site: "US", host: "us.ecoflow.com", price: 899, compare: 999, currency: "USD", available: true, delta: -10.0, event: "降价",
+        events: [{ d: "12-17", type: "降价", detail: "999→899 USD" }, { d: "12-16", type: "同价快照", detail: "999" }, { d: "12-10", type: "划线变动", detail: "compare 1099→999" }] },
+      { id: "s2", product: "AC180P", variant: "EU Plug · BT-AC180P", handle: "ac180p", brand: "Bluetti", site: "EU", host: "eu.bluettipower.com", price: 1049, compare: 1149, currency: "EUR", native: "€969", available: true, delta: 0.0, event: "新品",
+        events: [{ d: "12-17", type: "新品", detail: "首次可售" }, { d: "12-17", type: "同价快照", detail: "€969" }] },
+      { id: "s3", product: "Explorer 1000", variant: "JP · JK-E1000", handle: "explorer-1000", brand: "Jackery", site: "JP", host: "jp.jackery.com", price: 899, compare: null, currency: "JPY", native: "¥134,800", available: true, delta: 3.9, event: "涨价",
+        events: [{ d: "12-17", type: "涨价", detail: "¥129800→¥134800" }, { d: "12-15", type: "同价快照", detail: "¥129800" }] },
+      { id: "s4", product: "River 2 Pro", variant: "US · EF-R2P", handle: "river-2-pro", brand: "EcoFlow", site: "US", host: "us.ecoflow.com", price: 599, compare: 699, currency: "USD", available: true, delta: -2.1, event: "",
+        events: [{ d: "12-17", type: "同价快照", detail: "599" }, { d: "12-12", type: "降价", detail: "629→599" }] },
+      { id: "s5", product: "SOLIX F1200", variant: "UK · AK-F1200", handle: "solix-f1200", brand: "Anker", site: "UK", host: "uk.anker.com", price: 899, compare: null, currency: "GBP", native: "£799", available: false, delta: 0.0, event: "下架",
+        events: [{ d: "12-17", type: "下架", detail: "available=false" }, { d: "12-14", type: "同价快照", detail: "£799" }] },
+      { id: "s6", product: "AC200L", variant: "EU · BT-AC200L", handle: "ac200l", brand: "Bluetti", site: "EU", host: "eu.bluettipower.com", price: 1299, compare: 1499, currency: "EUR", native: "€1,199", available: true, delta: -5.4, event: "降价",
+        events: [{ d: "12-17", type: "降价", detail: "€1269→€1199" }] },
+      { id: "s7", product: "DELTA Pro", variant: "US · EF-DP", handle: "delta-pro", brand: "EcoFlow", site: "US", host: "us.ecoflow.com", price: 2599, compare: 2799, currency: "USD", available: true, delta: 0.0, event: "",
+        events: [{ d: "12-17", type: "同价快照", detail: "2599" }] },
+      { id: "s8", product: "Explorer 300", variant: "US · JK-E300", handle: "explorer-300", brand: "Jackery", site: "US", host: "www.jackery.com", price: 299, compare: 349, currency: "USD", available: true, delta: -1.0, event: "",
+        events: [{ d: "12-17", type: "同价快照", detail: "299" }] },
+      { id: "s9", product: "SOLIX C1000", variant: "EU · AK-C1000", handle: "solix-c1000", brand: "Anker", site: "EU", host: "eu.anker.com", price: 799, compare: 899, currency: "EUR", native: "€739", available: true, delta: -3.2, event: "降价",
+        events: [{ d: "12-17", type: "降价", detail: "€769→€739" }] },
+      { id: "s10", product: "AC70", variant: "US · BT-AC70", handle: "ac70", brand: "Bluetti", site: "US", host: "www.bluettipower.com", price: 549, compare: null, currency: "USD", available: true, delta: 1.5, event: "涨价",
+        events: [{ d: "12-17", type: "涨价", detail: "539→549" }] },
+      { id: "s11", product: "DELTA 2 Max", variant: "US · EF-D2M", handle: "delta-2-max", brand: "EcoFlow", site: "US", host: "us.ecoflow.com", price: 1899, compare: 2099, currency: "USD", available: true, delta: 0.0, event: "",
+        events: [{ d: "12-17", type: "同价快照", detail: "1899" }] },
+      { id: "s12", product: "Explorer 2000", variant: "EU · JK-E2000", handle: "explorer-2000", brand: "Jackery", site: "EU", host: "eu.jackery.com", price: 1599, compare: 1799, currency: "EUR", native: "€1,479", available: true, delta: -4.0, event: "降价",
+        events: [{ d: "12-17", type: "降价", detail: "€1549→€1479" }] },
+      { id: "s13", product: "SOLIX F2000", variant: "US · AK-F2000", handle: "solix-f2000", brand: "Anker", site: "US", host: "www.anker.com", price: 1499, compare: null, currency: "USD", available: true, delta: 0.0, event: "新品",
+        events: [{ d: "12-17", type: "新品", detail: "首次可售" }] },
+      { id: "s14", product: "AC500", variant: "US · BT-AC500", handle: "ac500", brand: "Bluetti", site: "US", host: "www.bluettipower.com", price: 3099, compare: 3499, currency: "USD", available: false, delta: 0.0, event: "下架",
+        events: [{ d: "12-16", type: "下架", detail: "available=false" }] },
+      { id: "s15", product: "River 2", variant: "JP · EF-R2", handle: "river-2", brand: "EcoFlow", site: "JP", host: "jp.ecoflow.com", price: 329, compare: 379, currency: "JPY", native: "¥49,800", available: true, delta: -6.7, event: "降价",
+        events: [{ d: "12-17", type: "降价", detail: "¥53400→¥49800" }] }
+    ],
+    "peripherals": [
+      { id: "p1", product: "Q1 Pro", variant: "Barebone · Q1P", handle: "q1-pro", brand: "Keychron", site: "US", host: "www.keychron.com", price: 174, compare: 194, currency: "USD", available: true, delta: -5.0, event: "降价",
+        events: [{ d: "12-17", type: "降价", detail: "194→174" }] },
+      { id: "p2", product: "ZX75", variant: "Alu · ZX75", handle: "zx75", brand: "IQUNIX", site: "US", host: "iqunix.com", price: 189, compare: null, currency: "USD", available: true, delta: 0.0, event: "新品",
+        events: [{ d: "12-17", type: "新品", detail: "首次可售" }] },
+      { id: "p3", product: "K2 HE", variant: "US · K2HE", handle: "k2-he", brand: "Keychron", site: "US", host: "www.keychron.com", price: 149, compare: 169, currency: "USD", available: false, delta: 0.0, event: "下架",
+        events: [{ d: "12-16", type: "下架", detail: "available=false" }] },
+      { id: "p4", product: "A80", variant: "US · A80", handle: "a80", brand: "IQUNIX", site: "US", host: "iqunix.com", price: 129, compare: 139, currency: "USD", available: true, delta: 2.4, event: "涨价",
+        events: [{ d: "12-17", type: "涨价", detail: "126→129" }] },
+      { id: "p5", product: "V1 Max", variant: "Knob · V1M", handle: "v1-max", brand: "Keychron", site: "US", host: "www.keychron.com", price: 209, compare: 229, currency: "USD", available: true, delta: -3.1, event: "降价",
+        events: [{ d: "12-17", type: "降价", detail: "219→209" }] },
+      { id: "p6", product: "OG80", variant: "US · OG80", handle: "og80", brand: "IQUNIX", site: "US", host: "iqunix.com", price: 159, compare: null, currency: "USD", available: true, delta: 0.0, event: "",
+        events: [{ d: "12-17", type: "同价快照", detail: "159" }] },
+      { id: "p7", product: "Q3 Max", variant: "Barebone · Q3M", handle: "q3-max", brand: "Keychron", site: "US", host: "www.keychron.com", price: 204, compare: 224, currency: "USD", available: true, delta: 0.0, event: "",
+        events: [{ d: "12-17", type: "同价快照", detail: "204" }] },
+      { id: "p8", product: "L80", variant: "US · L80", handle: "l80", brand: "IQUNIX", site: "US", host: "iqunix.com", price: 179, compare: 199, currency: "USD", available: true, delta: -2.0, event: "降价",
+        events: [{ d: "12-17", type: "降价", detail: "189→179" }] },
+      { id: "p9", product: "K8 Pro", variant: "US · K8P", handle: "k8-pro", brand: "Keychron", site: "US", host: "www.keychron.com", price: 99, compare: 109, currency: "USD", available: true, delta: 0.0, event: "",
+        events: [{ d: "12-17", type: "同价快照", detail: "99" }] },
+      { id: "p10", product: "ZX65", variant: "US · ZX65", handle: "zx65", brand: "IQUNIX", site: "US", host: "iqunix.com", price: 169, compare: null, currency: "USD", available: true, delta: 1.2, event: "涨价",
+        events: [{ d: "12-17", type: "涨价", detail: "167→169" }] },
+      { id: "p11", product: "Q2 HE", variant: "US · Q2HE", handle: "q2-he", brand: "Keychron", site: "US", host: "www.keychron.com", price: 189, compare: 209, currency: "USD", available: true, delta: -4.5, event: "降价",
+        events: [{ d: "12-17", type: "降价", detail: "199→189" }] },
+      { id: "p12", product: "A60", variant: "US · A60", handle: "a60", brand: "IQUNIX", site: "US", host: "iqunix.com", price: 99, compare: 109, currency: "USD", available: false, delta: 0.0, event: "下架",
+        events: [{ d: "12-15", type: "下架", detail: "available=false" }] },
+      { id: "p13", product: "V6 Max", variant: "US · V6M", handle: "v6-max", brand: "Keychron", site: "US", host: "www.keychron.com", price: 219, compare: null, currency: "USD", available: true, delta: 0.0, event: "新品",
+        events: [{ d: "12-17", type: "新品", detail: "首次可售" }] },
+      { id: "p14", product: "M80", variant: "US · M80", handle: "m80", brand: "IQUNIX", site: "US", host: "iqunix.com", price: 149, compare: 159, currency: "USD", available: true, delta: -1.5, event: "",
+        events: [{ d: "12-17", type: "同价快照", detail: "149" }] },
+      { id: "p15", product: "Q5 Max", variant: "US · Q5M", handle: "q5-max", brand: "Keychron", site: "US", host: "www.keychron.com", price: 229, compare: 249, currency: "USD", available: true, delta: -2.8, event: "降价",
+        events: [{ d: "12-17", type: "降价", detail: "239→229" }] }
+    ]
+  };
+
+  var FILTER = { q: "", brand: "全部", site: "全部", promo: "全部", range: "任意", event: "全部", days: "30", sort: "default" };
+
+  var state = {
+    host: "rail-expanded",
+    view: "board",
+    dataState: "normal",
+    projectId: "portable-ess",
+    adminTab: "projects",
+    insightCollapsed: false,
+    activeSkuId: null,
+    drawerOpen: false,
+    discoverBrand: "",
+    discoverRoot: "",
+    discoverResults: [],
+    discoverSelected: {}
+  };
+
+  var suppressMaskClose = false;
+
+  function $(id) { return document.getElementById(id); }
+  function money(n) { return "$" + Number(n).toLocaleString("en-US"); }
+  function project() { return PROJECTS[state.projectId]; }
+  function skus() { return SKUS[state.projectId] || []; }
+
+  function applyDisplayName() {
+    var name = CONFIG.display_name;
+    document.title = name + " · 一期布局示意图";
+    document.querySelectorAll("[data-display-name]").forEach(function (node) { node.textContent = name; });
+  }
+
+  function syncHostView() {
+    var root = $("app-root");
+    root.dataset.host = state.host;
+    root.dataset.view = state.view;
+    root.dataset.state = state.dataState;
+    root.classList.toggle("boundary-on", $("boundary-toggle").getAttribute("aria-pressed") === "true");
+    root.classList.toggle("skeleton", state.dataState === "loading");
+    root.classList.toggle("page-scroll", window.matchMedia("(max-width: 1099px)").matches);
+
+    document.querySelectorAll(".preview-body [data-host]").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-host") === state.host ? "true" : "false");
+    });
+    document.querySelectorAll(".preview-body [data-view]").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-view") === state.view ? "true" : "false");
+    });
+    document.querySelectorAll(".preview-body [data-state]").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-state") === state.dataState ? "true" : "false");
+    });
+
+    var exportMode = state.host === "export";
+    if (exportMode) state.view = "board";
+
+    $("shell-topbar").hidden = state.view === "admin";
+    $("board-stage").hidden = state.view !== "board";
+    $("admin-stage").hidden = state.view !== "admin" || exportMode;
+    $("go-admin").hidden = exportMode;
+    document.querySelector('.preview-body [data-view="admin"]').disabled = exportMode;
+
+    $("error-banner").hidden = !(state.dataState === "error" && state.view === "board");
+    $("board-content").hidden = state.dataState === "empty" && state.view === "board";
+    $("board-empty").hidden = !(state.dataState === "empty" && state.view === "board");
+
+    var p = project();
+    $("shell-project").value = state.projectId;
+    $("admin-project").value = state.projectId;
+    $("shell-project-label").textContent = p.name;
+    $("admin-project-label").textContent = p.name;
+    $("fx-meta").textContent = p.fxMeta;
+
+    $("insight-wrap").hidden = state.insightCollapsed || state.dataState === "empty";
+    $("toggle-insight").setAttribute("aria-pressed", state.insightCollapsed ? "true" : "false");
+
+    if (state.view === "board") renderBoard();
+    if (state.view === "admin" && !exportMode) renderAdmin();
+    syncDrawer();
+  }
+
+  function filteredSkus() {
+    var rows = skus().slice();
+    if (FILTER.brand !== "全部") rows = rows.filter(function (r) { return r.brand === FILTER.brand; });
+    if (FILTER.site !== "全部") rows = rows.filter(function (r) { return r.site === FILTER.site; });
+    if (FILTER.promo === "促销中") rows = rows.filter(function (r) { return r.compare != null; });
+    if (FILTER.promo === "非促销") rows = rows.filter(function (r) { return r.compare == null; });
+    if (FILTER.event !== "全部") rows = rows.filter(function (r) { return r.event === FILTER.event; });
+    if (FILTER.q) {
+      var q = FILTER.q.toLowerCase();
+      rows = rows.filter(function (r) {
+        return (r.product + " " + r.variant + " " + r.handle + " " + r.brand).toLowerCase().indexOf(q) >= 0;
+      });
+    }
+    if (FILTER.range === "200-1200") rows = rows.filter(function (r) { return r.price >= 200 && r.price <= 1200; });
+    if (FILTER.sort === "price-asc") rows.sort(function (a, b) { return a.price - b.price; });
+    if (FILTER.sort === "price-desc") rows.sort(function (a, b) { return b.price - a.price; });
+    if (FILTER.sort === "delta-asc") rows.sort(function (a, b) { return a.delta - b.delta; });
+    if (FILTER.sort === "delta-desc") rows.sort(function (a, b) { return b.delta - a.delta; });
+    return rows;
+  }
+
+  function computeKpis(rows) {
+    var all = skus();
+    return {
+      all: all.filter(function (r) { return r.event; }).length,
+      down: all.filter(function (r) { return r.event === "降价"; }).length,
+      up: all.filter(function (r) { return r.event === "涨价"; }).length,
+      neu: all.filter(function (r) { return r.event === "新品"; }).length,
+      off: all.filter(function (r) { return r.event === "下架"; }).length,
+      sku: all.length,
+      visible: rows.length
+    };
+  }
+
+  function renderKpis() {
+    var rows = filteredSkus();
+    var k = computeKpis(rows);
+    var items = [
+      { key: "all", label: "今日异动", value: k.all, sub: "业务日 Asia/Shanghai" },
+      { key: "降价", label: "降价", value: k.down, sub: "原币种判定" },
+      { key: "涨价", label: "涨价", value: k.up, sub: "原币种判定" },
+      { key: "新品", label: "新品上架", value: k.neu, sub: "首次可售" },
+      { key: "下架", label: "下架 / 缺货", value: k.off, sub: "曾经可售" },
+      { key: "sku", label: "监控 SKU", value: k.sku, sub: "当前项目样本" }
+    ];
+    $("kpi-row").innerHTML = items.map(function (item) {
+      var pressed = FILTER.event === item.key || (item.key === "all" && FILTER.event === "全部") || (item.key === "sku" && FILTER.event === "全部");
+      return '<button type="button" class="kpi" data-kpi="' + item.key + '" aria-pressed="' + (pressed ? "true" : "false") + '">' +
+        '<div class="k">' + item.label + '</div><div class="v">' + item.value + '</div><div class="s">' + item.sub + '</div></button>';
+    }).join("");
+  }
+
+  function feedEvents() {
+    return skus().filter(function (r) { return r.event; }).map(function (r) {
+      return {
+        t: r.event === "新品" ? "08:40" : r.event === "下架" ? "08:11" : r.event === "涨价" ? "07:55" : "09:12",
+        brand: r.brand,
+        type: r.event,
+        sku: r.product + " · " + r.site,
+        change: (r.events && r.events[0] && r.events[0].detail) || r.event,
+        skuId: r.id
+      };
+    }).slice(0, 6);
+  }
+
+  function renderEvents() {
+    var list = feedEvents();
+    if (FILTER.days === "7") list = list.slice(0, 3);
+    if (FILTER.days === "90") list = list.concat(list.slice(0, 2));
+    $("event-list").innerHTML = list.map(function (e) {
+      var cls = e.type === "降价" ? "ok" : e.type === "涨价" ? "warn" : e.type === "下架" ? "bad" : "info";
+      return '<button type="button" class="event-item" data-sku="' + e.skuId + '" data-event="' + e.type + '">' +
+        '<span class="muted">' + e.t + '</span>' +
+        '<span><strong>' + e.brand + '</strong> · ' + e.sku + '<div class="muted">' + e.change + '</div></span>' +
+        '<span class="pill ' + cls + '">' + e.type + '</span></button>';
+    }).join("") || '<div class="muted">该时间窗暂无异动</div>';
+  }
+
+  function renderTrend() {
+    var points = project().trend[FILTER.days] || project().trend["30"];
+    var line = $("trend-line");
+    if (line) line.setAttribute("points", points);
+  }
+
+  function renderBrandBars() {
+    var counts = {};
+    skus().forEach(function (r) {
+      if (r.event !== "降价") return;
+      counts[r.brand] = (counts[r.brand] || 0) + 1;
+    });
+    var brands = Object.keys(counts);
+    var max = Math.max(1, Math.max.apply(null, brands.map(function (b) { return counts[b]; }).concat([1])));
+    var host = document.querySelector("#insight-wrap .bars");
+    if (!host) return;
+    if (!brands.length) {
+      host.innerHTML = '<i style="height:20%"></i><i style="height:20%"></i><i style="height:20%"></i><i style="height:20%"></i>';
+      return;
+    }
+    host.innerHTML = brands.map(function (b) {
+      return '<i style="height:' + Math.round(counts[b] / max * 100) + '%" title="' + b + '"></i>';
+    }).join("");
+  }
+
+  function sortLabel(key) {
+    if (FILTER.sort === key + "-asc") return " ↑";
+    if (FILTER.sort === key + "-desc") return " ↓";
+    return "";
+  }
+
+  function renderFilters() {
+    $("filter-bar").innerHTML =
+      '<label class="field-inline">搜索 <input id="f-q" value="' + FILTER.q + '" placeholder="产品 / SKU / handle" aria-label="关键词"></label>' +
+      '<label class="field-inline">品牌 <select id="f-brand"><option>全部</option><option>EcoFlow</option><option>Bluetti</option><option>Jackery</option><option>Anker</option><option>Keychron</option><option>IQUNIX</option></select></label>' +
+      '<label class="field-inline">站点 <select id="f-site"><option>全部</option><option>US</option><option>EU</option><option>UK</option><option>JP</option></select></label>' +
+      '<label class="field-inline">促销 <select id="f-promo"><option>全部</option><option>促销中</option><option>非促销</option></select></label>' +
+      '<label class="field-inline">价格区间 <select id="f-range"><option>任意</option><option>200-1200</option></select></label>' +
+      '<label class="field-inline">异动 <select id="f-event"><option>全部</option><option>降价</option><option>涨价</option><option>新品</option><option>下架</option></select></label>' +
+      '<div class="seg-soft" role="group" aria-label="时间窗">' +
+        '<button type="button" data-days="7" aria-pressed="' + (FILTER.days === "7") + '">7 天</button>' +
+        '<button type="button" data-days="30" aria-pressed="' + (FILTER.days === "30") + '">30 天</button>' +
+        '<button type="button" data-days="90" aria-pressed="' + (FILTER.days === "90") + '">90 天</button>' +
+      '</div>' +
+      '<div class="reserve-slot" title="FilterPlugin 插槽">标签组 / 同档位（二期 FilterPlugin）</div>';
+    $("f-brand").value = FILTER.brand;
+    $("f-site").value = FILTER.site;
+    $("f-promo").value = FILTER.promo;
+    $("f-range").value = FILTER.range;
+    $("f-event").value = FILTER.event;
+
+    document.querySelectorAll(".sku-table thead [data-sort]").forEach(function (th) {
+      var key = th.getAttribute("data-sort");
+      var base = key === "price" ? "到手价" : "日变幅(原币)";
+      th.textContent = base + sortLabel(key);
+    });
+  }
+
+  function deltaCell(v) {
+    if (v < 0) return '<span class="pill ok">' + v.toFixed(1) + '%</span>';
+    if (v > 0) return '<span class="pill warn">+' + v.toFixed(1) + '%</span>';
+    return '<span class="pill mute">0.0%</span>';
+  }
+
+  function availPill(ok) {
+    return ok ? '<span class="pill ok">是</span>' : '<span class="pill bad">否</span>';
+  }
+
+  function renderSkuRows() {
+    var rows = filteredSkus();
+    $("pager-text").textContent = "共 " + rows.length + " 条 · 第 1 / 1 页";
+    $("sku-tbody").innerHTML = rows.map(function (r) {
+      var compare = r.compare == null ? "—" : money(r.compare);
+      var price = money(r.price) + (r.native ? ' <span class="pill mute">折算</span>' : ' <span class="pill mute">USD</span>');
+      return '<tr data-sku="' + r.id + '" class="' + (state.activeSkuId === r.id ? "is-active" : "") + '">' +
+        '<td><span class="thumb" title="featured_image"></span></td>' +
+        '<td>' + r.product + '</td>' +
+        '<td>' + r.variant + '</td>' +
+        '<td>' + r.brand + '</td>' +
+        '<td>' + r.site + '</td>' +
+        '<td>' + price + '</td>' +
+        '<td>' + compare + '</td>' +
+        '<td>' + availPill(r.available) + '</td>' +
+        '<td>' + deltaCell(r.delta) + '</td></tr>';
+    }).join("");
+
+    $("sku-cards").innerHTML = rows.map(function (r) {
+      return '<button type="button" class="sku-card" data-sku="' + r.id + '">' +
+        '<div class="row"><strong>' + r.product + '</strong>' + deltaCell(r.delta) + '</div>' +
+        '<div class="muted">' + r.variant + ' · ' + r.brand + ' · ' + r.site + '</div>' +
+        '<div class="row"><span>到手价 ' + money(r.price) + (r.native ? "（" + r.native + "）" : "") + '</span><span>划线 ' + (r.compare == null ? "—" : money(r.compare)) + '</span></div>' +
+        '<div class="row"><span>可售：' + availPill(r.available) + '</span><span class="mono">' + r.handle + '</span></div>' +
+        '</button>';
+    }).join("");
+  }
+
+  function renderBoard() {
+    renderKpis();
+    renderEvents();
+    renderTrend();
+    renderBrandBars();
+    renderFilters();
+    renderSkuRows();
+  }
+
+  function openDrawer(id) {
+    state.activeSkuId = id;
+    state.drawerOpen = true;
+    renderSkuRows();
+    suppressMaskClose = true;
+    syncDrawer();
+    setTimeout(function () { suppressMaskClose = false; }, 0);
+  }
+
+  function closeDrawer() {
+    if (suppressMaskClose) return;
+    state.drawerOpen = false;
+    syncDrawer();
+  }
+
+  function moveDrawer(delta) {
+    var rows = filteredSkus();
+    if (!rows.length) return;
+    var idx = rows.findIndex(function (r) { return r.id === state.activeSkuId; });
+    if (idx < 0) idx = 0;
+    else idx = (idx + delta + rows.length) % rows.length;
+    openDrawer(rows[idx].id);
+  }
+
+  function syncDrawer() {
+    var open = state.drawerOpen && state.view === "board" && state.dataState !== "empty";
+    $("drawer-mask").hidden = !open;
+    $("sku-drawer").classList.toggle("open", open);
+    $("sku-drawer").setAttribute("aria-hidden", open ? "false" : "true");
+    if (!open) return;
+    var rows = filteredSkus();
+    var r = rows.find(function (x) { return x.id === state.activeSkuId; }) || skus().find(function (x) { return x.id === state.activeSkuId; }) || rows[0] || skus()[0];
+    if (!r) return;
+    state.activeSkuId = r.id;
+    $("drawer-title").textContent = r.product + " · " + r.variant;
+    $("drawer-sub").textContent = r.brand + " · " + r.site + " · project_id=" + state.projectId;
+    var evHtml = (r.events || []).map(function (e) {
+      var cls = e.type === "降价" ? "ok" : e.type === "涨价" ? "warn" : e.type === "下架" ? "bad" : e.type === "新品" ? "info" : "mute";
+      return '<div class="row" style="display:flex;justify-content:space-between;gap:8px;margin:4px 0"><span>' + e.d + ' · ' + e.detail + '</span><span class="pill ' + cls + '">' + e.type + '</span></div>';
+    }).join("") || '<div class="muted">暂无事件</div>';
+    $("drawer-body").innerHTML =
+      '<div class="price-grid">' +
+        '<div class="card"><div class="muted">公开到手价 price</div><strong style="font-size:22px">' + money(r.price) + '</strong><div class="muted">' + (r.native || (r.currency + " · 原币")) + '</div></div>' +
+        '<div class="card"><div class="muted">划线 compare_at_price</div><strong style="font-size:22px">' + (r.compare == null ? "—" : money(r.compare)) + '</strong><div class="muted">促销判定用</div></div>' +
+        '<div class="card"><div class="muted">可售 available</div><div style="margin-top:8px">' + availPill(r.available) + '</div><div class="muted" style="margin-top:6px">关键品口径</div></div>' +
+      '</div>' +
+      '<div class="card"><h3>按日最低有效公开价 · 时间窗 ' + FILTER.days + ' 天</h3><div class="chart"><svg viewBox="0 0 100 40" preserveAspectRatio="none"><polyline fill="none" stroke="#15803d" stroke-width="1.6" points="' + (project().trend[FILTER.days] || project().trend["30"]) + '"></polyline></svg></div><div class="muted">涨跌看原币种序列；折算仅对照 · ' + project().fxMeta + '</div></div>' +
+      '<div class="grid-2">' +
+        '<div class="card"><h3>近期事件（本 SKU）</h3>' + evHtml + '</div>' +
+        '<div class="reserve-slot"><strong>二期预留 · 变体层标签</strong><div>容量段等挂在变体，一期无打标 UI</div></div>' +
+      '</div>' +
+      '<div class="card"><h3>同品跨站对照</h3><div class="muted">US / EU / UK 只读对照；涨跌不用折算价</div></div>' +
+      '<div class="card"><h3>原始溯源</h3><div>来源 https://' + r.host + '/products/' + r.handle + '</div><div class="muted">captured_at 2026-12-17T01:12:08Z · 模式 products.js · 探测时 ×100 核对</div><pre class="trace">{\n  "price": ' + (r.price * 100) + ',\n  "compare_at_price": ' + (r.compare == null ? "null" : r.compare * 100) + ',\n  "available": ' + r.available + ',\n  "currency": "' + r.currency + '"\n}</pre></div>';
+  }
+
+  function ratioPill(ratio) {
+    if (ratio === "pass") return '<span class="pill ok">≈100 · 通过</span>';
+    if (ratio === "fail") return '<span class="pill bad">未确认 · 停采</span>';
+    return '<span class="pill mute">不纳入</span>';
+  }
+
+  function renderDiscover() {
+    if (!state.discoverResults.length) {
+      return '<div class="muted">输入品牌名与根域名后点「识别旗下站点」。示意支持 ecoflow.com / keychron.com。</div>';
+    }
+    return state.discoverResults.map(function (c, i) {
+      var checked = state.discoverSelected[c.url] ? "checked" : "";
+      return '<label class="candidate-row">' +
+        '<input type="checkbox" data-discover-url="' + c.url + '" ' + checked + '>' +
+        '<span><strong class="mono">' + c.url + '</strong><div class="muted" style="margin-top:4px">' +
+        '<span class="pill mute">' + c.form + '</span> · 区域 ' + c.region + ' · 币种 ' + c.currency +
+        ' · Shopify ' + (c.shopify ? "是" : "否") + ' · ' + ratioPill(c.ratio) +
+        '</div></span></label>';
+    }).join("");
+  }
+
+  function renderAdmin() {
+    document.querySelectorAll(".admin-tabs button").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-admin") === state.adminTab ? "true" : "false");
+    });
+    var body = $("admin-body");
+    var p = project();
+    if (state.adminTab === "projects") {
+      body.innerHTML =
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary">新建项目</button><button type="button" class="btn">编辑</button><button type="button" class="btn">启用 / 停用</button></div>' +
+        '<div class="admin-table-wrap"><table><thead><tr><th>项目</th><th>project_id</th><th>基准币种</th><th>汇率模式</th><th>站点</th><th>状态</th></tr></thead><tbody>' +
+        Object.keys(PROJECTS).map(function (id) {
+          var x = PROJECTS[id];
+          return '<tr><td>' + x.name + '</td><td>' + id + '</td><td>USD</td><td>' + (x.fxMode === "system" ? "系统默认" : "自定义表") + '</td><td>' + x.sites.length + '</td><td><span class="pill ok">启用</span></td></tr>';
+        }).join("") +
+        '</tbody></table></div>' +
+        '<div class="admin-cards">' + Object.keys(PROJECTS).map(function (id) {
+          var x = PROJECTS[id];
+          return '<div class="sku-card"><strong>' + x.name + '</strong><div class="muted">' + id + ' · USD · ' + x.sites.length + ' 站</div></div>';
+        }).join("") + '</div>';
+    } else if (state.adminTab === "sites") {
+      body.innerHTML =
+        '<div class="muted">站点绑定当前操作项目 <strong>' + p.name + '</strong></div>' +
+        '<div class="discover-box">' +
+          '<strong>输入品牌根域名 → 识别旗下站点 → 勾选纳入采集</strong>' +
+          '<div class="grid-3">' +
+            '<label class="field">品牌名 <input id="discover-brand" value="' + (state.discoverBrand || "") + '" placeholder="EcoFlow"></label>' +
+            '<label class="field">根域名 <input id="discover-root" value="' + (state.discoverRoot || "") + '" placeholder="ecoflow.com"></label>' +
+            '<div style="display:flex;align-items:end"><button type="button" class="btn primary" id="discover-run">识别旗下站点</button></div>' +
+          '</div>' +
+          '<div id="discover-results">' + renderDiscover() + '</div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+            '<button type="button" class="btn primary" id="discover-add" ' + (state.discoverResults.length ? "" : "disabled") + '>将勾选站点批量加入</button>' +
+            '<button type="button" class="btn" id="manual-site">手工新增单站点 URL</button>' +
+          '</div>' +
+          '<div class="muted">候选同时覆盖子域名、子路径与独立区域域。已启用站点进入每日全量与手动任务列表。</div>' +
+        '</div>' +
+        '<div class="admin-table-wrap"><table><thead><tr><th>品牌</th><th>区域</th><th>URL</th><th>形态</th><th>Shopify</th><th>采集模式</th><th>.js/.json 口径</th><th>最近探测</th><th>启用</th></tr></thead><tbody>' +
+        p.sites.map(function (s) {
+          return '<tr><td>' + s.brand + '</td><td>' + s.region + '</td><td><span class="url-cell"><code title="' + s.url + '">' + s.url.replace(/^https?:\/\//, "") + '</code></span></td><td><span class="pill mute">' + s.form + '</span></td><td>' +
+            (s.shopify ? '<span class="pill ok">是</span>' : '<span class="pill bad">否</span>') + '</td><td>' + s.mode + '</td><td>' + ratioPill(s.ratio) + '</td><td>' + s.probe + '</td><td>' +
+            (s.enabled ? '<span class="pill ok">是</span>' : '<span class="pill mute">否</span>') + '</td></tr>';
+        }).join("") +
+        '</tbody></table></div>' +
+        '<div class="admin-cards">' + p.sites.map(function (s) {
+          return '<div class="sku-card"><div class="row"><strong>' + s.brand + ' · ' + s.region + '</strong>' + ratioPill(s.ratio) + '</div>' +
+            '<div class="mono">' + s.url + '</div><div class="muted">' + s.form + ' · ' + s.mode + ' · ' + s.probe + ' · 启用 ' + (s.enabled ? "是" : "否") + '</div></div>';
+        }).join("") + '</div>';
+    } else if (state.adminTab === "fx") {
+      body.innerHTML =
+        '<div class="muted">汇率标准作用于 <strong>' + p.name + '</strong>；切换后展示重算，不重采。</div>' +
+        '<div class="grid-2"><label class="field">汇率模式<select><option ' + (p.fxMode === "system" ? "selected" : "") + '>系统默认汇率</option><option ' + (p.fxMode === "custom" ? "selected" : "") + '>用户自定义项目基准汇率表</option></select></label>' +
+        '<label class="field">基准币种<select><option>USD</option><option>CNY</option><option>EUR</option></select></label></div>' +
+        '<div class="grid-2"><div class="card"><h3>系统默认</h3><p>' + p.fxMeta + '</p></div>' +
+        '<div class="card"><h3>自定义表</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">手工编辑</button><button type="button" class="btn primary">导入覆盖</button></div></div></div>' +
+        '<label class="field">自定义表编辑区<textarea>' + p.fxTable + '</textarea></label>';
+    } else {
+      var enabledSites = p.sites.filter(function (s) { return s.enabled; }).map(function (s) { return s.brand + " " + s.region; });
+      body.innerHTML =
+        '<div class="grid-2"><div class="card"><h3>每日全量自动采集</h3><p>已启用项目 × 已启用站点 × 全部 SKU · 价格数据</p><p>当前启用站点：' + (enabledSites.join("、") || "无") + '</p></div>' +
+        '<div class="card"><h3>手动自定义任务</h3>' +
+        '<label class="field">目标项目<select multiple size="2"><option selected>' + p.name + '</option></select></label>' +
+        '<label class="field">品牌站点<select multiple size="4">' + enabledSites.map(function (s) { return '<option selected>' + s + '</option>'; }).join("") + '</select></label>' +
+        '<label class="field">数据类型<select><option>价格数据（一期执行）</option><option>SEO 数据（占位 · 未执行）</option></select></label>' +
+        '<button type="button" class="btn primary">立即执行</button></div></div>' +
+        '<div class="admin-table-wrap"><table><thead><tr><th>任务</th><th>范围</th><th>类型</th><th>状态</th><th>失败原因</th><th>时间</th></tr></thead><tbody>' +
+        p.jobs.map(function (j) {
+          var st = j.status === "成功" ? "ok" : j.status === "失败" ? "bad" : j.status === "运行中" ? "info" : "mute";
+          return '<tr><td>' + j.id + '</td><td>' + j.scope + '</td><td>' + j.type + '</td><td><span class="pill ' + st + '">' + j.status + '</span></td><td>' + j.reason + '</td><td>' + j.time + '</td></tr>';
+        }).join("") +
+        '</tbody></table></div>' +
+        '<div class="admin-cards">' + p.jobs.map(function (j) {
+          return '<div class="sku-card"><strong>' + j.id + '</strong><div class="muted">' + j.type + ' · ' + j.status + ' · ' + j.time + '</div></div>';
+        }).join("") + '</div>' +
+        '<div class="reserve-slot">SEO 采集器热插拔挂接点：任务类型已登记；二期只挂模块，不改调度壳。</div>';
+    }
+  }
+
+  function runDiscover() {
+    state.discoverBrand = ($("discover-brand") && $("discover-brand").value || "").trim();
+    state.discoverRoot = ($("discover-root") && $("discover-root").value || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
+    var key = state.discoverRoot;
+    state.discoverResults = DISCOVER_DEMO[key] ? DISCOVER_DEMO[key].slice() : [];
+    state.discoverSelected = {};
+    state.discoverResults.forEach(function (c) {
+      if (c.ratio === "pass") state.discoverSelected[c.url] = true;
+    });
+    if (!state.discoverResults.length) {
+      state.discoverResults = [{
+        url: "https://www." + (key || "example.com"),
+        form: "独立域",
+        region: "US",
+        currency: "USD",
+        shopify: false,
+        ratio: "na"
+      }];
+    }
+    renderAdmin();
+  }
+
+  function addDiscovered() {
+    var brand = state.discoverBrand || "Brand";
+    var p = project();
+    Object.keys(state.discoverSelected).forEach(function (url) {
+      if (!state.discoverSelected[url]) return;
+      if (p.sites.some(function (s) { return s.url === url; })) return;
+      var c = state.discoverResults.find(function (x) { return x.url === url; });
+      if (!c) return;
+      p.sites.push({
+        brand: brand,
+        region: c.region,
+        url: c.url,
+        form: c.form,
+        shopify: c.shopify,
+        mode: c.shopify ? (c.ratio === "pass" ? "products.js" : "待确认") : "—",
+        ratio: c.ratio,
+        probe: c.ratio === "pass" ? "成功" : (c.ratio === "fail" ? "口径未确认 · 停采" : "非 Shopify，不纳入"),
+        currency: c.currency,
+        enabled: c.ratio === "pass"
+      });
+    });
+    state.discoverResults = [];
+    state.discoverSelected = {};
+    renderAdmin();
+  }
+
+  function toggleSort(key) {
+    if (FILTER.sort === key + "-asc") FILTER.sort = key + "-desc";
+    else if (FILTER.sort === key + "-desc") FILTER.sort = "default";
+    else FILTER.sort = key + "-asc";
+    renderBoard();
+  }
+
+  function bind() {
+    $("preview-fold").addEventListener("click", function () {
+      var bar = $("preview-bar");
+      var collapsed = bar.classList.toggle("is-collapsed");
+      this.title = collapsed ? "展开预览控制条" : "折叠预览控制条，进入全屏体验";
+      this.innerHTML = collapsed
+        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 15l6-6 6 6"/></svg>'
+        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 9l6 6 6-6"/></svg>';
+      document.documentElement.style.setProperty("--preview-h", bar.getBoundingClientRect().height + "px");
+    });
+
+    document.querySelectorAll(".preview-body [data-host]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.host = btn.getAttribute("data-host");
+        if (state.host === "export") state.view = "board";
+        closeDrawer();
+        syncHostView();
+      });
+    });
+    document.querySelectorAll(".preview-body [data-view]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (btn.disabled) return;
+        state.view = btn.getAttribute("data-view");
+        closeDrawer();
+        syncHostView();
+      });
+    });
+    document.querySelectorAll(".preview-body [data-state]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.dataState = btn.getAttribute("data-state");
+        syncHostView();
+      });
+    });
+    $("boundary-toggle").addEventListener("click", function () {
+      var on = this.getAttribute("aria-pressed") !== "true";
+      this.setAttribute("aria-pressed", on ? "true" : "false");
+      syncHostView();
+    });
+
+    $("shell-project").addEventListener("change", function () {
+      state.projectId = this.value;
+      FILTER.q = "";
+      FILTER.brand = "全部";
+      FILTER.site = "全部";
+      FILTER.promo = "全部";
+      FILTER.range = "任意";
+      FILTER.event = "全部";
+      FILTER.sort = "default";
+      closeDrawer();
+      syncHostView();
+    });
+    $("admin-project").addEventListener("change", function () {
+      state.projectId = this.value;
+      state.discoverResults = [];
+      state.discoverSelected = {};
+      syncHostView();
+    });
+    $("go-admin").addEventListener("click", function () {
+      state.view = "admin";
+      closeDrawer();
+      syncHostView();
+    });
+    $("back-board").addEventListener("click", function () {
+      state.view = "board";
+      syncHostView();
+    });
+    $("toggle-insight").addEventListener("click", function () {
+      state.insightCollapsed = !state.insightCollapsed;
+      syncHostView();
+    });
+    document.querySelectorAll(".admin-tabs button").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.adminTab = btn.getAttribute("data-admin");
+        renderAdmin();
+      });
+    });
+
+    $("board-stage").addEventListener("click", function (e) {
+      var sortTh = e.target.closest("[data-sort]");
+      if (sortTh) {
+        toggleSort(sortTh.getAttribute("data-sort"));
+        return;
+      }
+      var daysBtn = e.target.closest("[data-days]");
+      if (daysBtn) {
+        FILTER.days = daysBtn.getAttribute("data-days");
+        renderBoard();
+        if (state.drawerOpen) syncDrawer();
+        return;
+      }
+      var kpi = e.target.closest("[data-kpi]");
+      if (kpi) {
+        var key = kpi.getAttribute("data-kpi");
+        FILTER.event = key === "all" || key === "sku" ? "全部" : key;
+        renderBoard();
+        return;
+      }
+      var eventItem = e.target.closest("[data-event]");
+      if (eventItem && eventItem.hasAttribute("data-sku")) {
+        e.preventDefault();
+        FILTER.event = eventItem.getAttribute("data-event");
+        openDrawer(eventItem.getAttribute("data-sku"));
+        renderFilters();
+        return;
+      }
+      var row = e.target.closest("[data-sku]");
+      if (row) {
+        e.preventDefault();
+        openDrawer(row.getAttribute("data-sku"));
+      }
+    });
+
+    function onFilter(e) {
+      var t = e.target;
+      if (!t.id) return;
+      if (t.id === "f-q") FILTER.q = t.value;
+      if (t.id === "f-brand") FILTER.brand = t.value;
+      if (t.id === "f-site") FILTER.site = t.value;
+      if (t.id === "f-promo") FILTER.promo = t.value;
+      if (t.id === "f-range") FILTER.range = t.value;
+      if (t.id === "f-event") FILTER.event = t.value;
+      renderKpis();
+      renderSkuRows();
+      if (state.drawerOpen) {
+        var still = filteredSkus().some(function (r) { return r.id === state.activeSkuId; });
+        if (!still) closeDrawer();
+      }
+    }
+    $("board-stage").addEventListener("change", function (e) {
+      if (e.target.closest("#filter-bar")) onFilter(e);
+    });
+    $("board-stage").addEventListener("input", function (e) {
+      if (e.target.closest("#filter-bar")) onFilter(e);
+    });
+
+    $("admin-body").addEventListener("click", function (e) {
+      if (e.target.id === "discover-run") runDiscover();
+      if (e.target.id === "discover-add") addDiscovered();
+      if (e.target.id === "manual-site") {
+        var url = window.prompt("手工新增站点 URL", "https://");
+        if (!url) return;
+        project().sites.push({
+          brand: "手工",
+          region: "US",
+          url: url,
+          form: "手工",
+          shopify: true,
+          mode: "products.js",
+          ratio: "pass",
+          probe: "待探测",
+          currency: "USD",
+          enabled: true
+        });
+        renderAdmin();
+      }
+    });
+    $("admin-body").addEventListener("change", function (e) {
+      var box = e.target.closest("[data-discover-url]");
+      if (!box) return;
+      state.discoverSelected[box.getAttribute("data-discover-url")] = box.checked;
+    });
+
+    $("drawer-close").addEventListener("click", closeDrawer);
+    $("drawer-mask").addEventListener("click", function () {
+      if (suppressMaskClose) return;
+      closeDrawer();
+    });
+    $("drawer-prev").addEventListener("click", function () { moveDrawer(-1); });
+    $("drawer-next").addEventListener("click", function () { moveDrawer(1); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") closeDrawer();
+      if (!state.drawerOpen) return;
+      if (e.key === "ArrowUp") { e.preventDefault(); moveDrawer(-1); }
+      if (e.key === "ArrowDown") { e.preventDefault(); moveDrawer(1); }
+    });
+    window.addEventListener("resize", function () {
+      $("app-root").classList.toggle("page-scroll", window.matchMedia("(max-width: 1099px)").matches);
+    });
+  }
+
+  applyDisplayName();
+  bind();
+  syncHostView();
+})();
+</script>
+
+</body>
+</html>

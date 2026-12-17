@@ -50,12 +50,15 @@ Frankfurter：`https://api.frankfurter.app/latest?from=USD` 无密钥返回成�
 模块：
 
 - `web/board/`：单项目看板。只接收一个 `project_id`，只请求 `/api/projects/{project_id}/...`。不 import 切换壳和管理后台。
-- `web/shell/`：多项目切换。选出 `project_id` 后交给看板。
+- `web/shell/`：多项目切换。选出 `project_id` 后交给看板。顶栏与看板控件合并为产品内 56px 单行 chrome（tokens 只写在本产品）。
 - `web/admin/`：项目、站点、汇率、采集任务。
 - `web/shared/`：格式化等无界面归属的函数。看板不能经由这里引用壳或后台。
 - API：FastAPI 路由。路由里不写 SQL。
-- `collector`：价格采集、SEO 空实现、汇率刷新。按类型登记。SEO 被调用时记为未执行。
-- `storage`：唯一允许触达数据库驱动的层。连接和 `PRAGMA` 只放在这里。
+- `discovery`：站点发现。输入品牌根域名，产出多形态候选（子域名 / 子路径 / 独立区域域），供勾选写入站点表；不抓价格。与采集器解耦。
+- `collectors`：可热插拔采集器插件。一期登记 `price` 实现与 `seo` 占位槽。调度只认登记契约，不 import 旧脚本内部。SEO 被调用时记为未执行。
+- `storage`：唯一允许触达数据库驱动的层。Repository 抽象 + 标准 SQL。连接和 `PRAGMA` 只放在这里。
+
+站点 `base_url`：存完整可请求前缀，允许路径前缀（例 `https://www.example.com/de`）。探测与采集的相对路径（`/products.json`、`/products/{handle}.js` 等）一律拼在该前缀之后，不得剥掉路径只留域名。
 
 数据流：
 

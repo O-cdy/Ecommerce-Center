@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>管理后台 · shop-intel</title>
+  <link rel="stylesheet" href="/web/shared/chrome.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-block">
+      <a class="icon-btn" href="/web/board/" title="返回看板">←</a>
+      <strong class="brand-title">管理后台</strong>
+      <span class="brand-sub" id="project-label">—</span>
+    </div>
+    <div class="chrome-seg">
+      <label>操作项目
+        <select id="project-select"></select>
+      </label>
+    </div>
+    <div class="topbar-actions">
+      <span class="pill">无登录 · 本机</span>
+    </div>
+  </header>
+  <main class="pane">
+    <div class="tabs">
+      <button type="button" class="btn wide" data-tab="projects" aria-pressed="true">项目</button>
+      <button type="button" class="btn wide" data-tab="sites" aria-pressed="false">品牌站点 / 探测</button>
+      <button type="button" class="btn wide" data-tab="jobs" aria-pressed="false">采集任务</button>
+    </div>
+    <div id="panel"></div>
+  </main>
+  <script>
+    const state = { tab: "projects", projectId: localStorage.getItem("si_project_id") || "" };
+
+    async function api(path, opts) {
+      const r = await fetch(path, Object headers: { "Content-Type": "application/json" }, ...opts });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.detail || r.statusText);
+      return data;
+    }
+
+    async function loadProjects() {
+      const data = await api("/api/projects");
+      const sel = document.getElementById("project-select");
+      sel.innerHTML = (data.projects || []).map(p => `<option value="${p.id}">${p.name}</option>`).join("");
+      if (state.projectId) sel.value = state.projectId;
+      state.projectId = sel.value;
+      localStorage.setItem("si_project_id", state.projectId || "");
+      document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
+      return data.projects || [];
+    }
+
+    async function renderProjects() {
+      const projects = await loadProjects();
+      document.getElementById("panel").innerHTML = `
+        <div class="card grid">
+          <div class="field">新建 project_id <input id="new-id" placeholder="portable-ess" /></div>
+          <div class="field">名称 <input id="new-name" placeholder="便携储能" /></div>
+          <button class="btn wide primary" id="create-project">创建项目</button>
+        </div>
+        <div class="table-wrap" style="margin-top:12px">
+          <table><thead><tr><th>名称</th><th>id</th><th>币种</th><th>启用</th></tr></thead>
+          <tbody>${projects.map(p => `<tr><td>${p.name}</td><td>${p.id}</td><td>${p.base_currency}</td><td>${p.enabled ? "是" : "否"}</td></tr>`).join("")}</tbody>
+          </table>
+        </div>`;
+      document.getElementById("create-project").onclick = async () => {
+        const id = document.getElementById("new-id").value.trim();
+        const name = document.getElementById("new-name").value.trim();
+        await api("/api/projects", { method: "POST", body: JSON.stringify({ id, name }) });
+        state.projectId = id;
+        await render();
+      };
+    }
+
+    async function renderSites() {
+      await loadProjects();
+      const pid = state.projectId;
+      const data = await api(`/api/projects/${pid}/sites`);
+      document.getElementById("panel").innerHTML = `
+        <div class="card grid">
+          <strong>输入品牌根域名 → 识别旗下站点 → 勾选纳入采集</strong>
+          <div class="field">品牌名 <input id="d-brand" placeholder="Jackery" /></div>
+          <div class="field">根域名 <input id="d-root" placeholder="jackery.com" /></div>
+          <button class="btn wide primary" id="discover-run">识别旗下站点</button>
+          <div id="discover-results" class="muted">输入后点击识别</div>
+          <button class="btn wide primary" id="discover-add" disabled>将勾选站点批量加入</button>
+          <hr />
+          <strong>手工新增单站点 URL</strong>
+          <div class="field">品牌 <input id="m-brand" /></div>
+          <div class="field">base_url（可含 /de） <input id="m-url" placeholder="https://www.example.com/de" /></div>
+          <div class="field">区域 <input id="m-region" placeholder="DE" /></div>
+          <button class="btn wide" id="manual-add">手工加入</button>
+        </div>
+        <div class="table-wrap" style="margin-top:12px">
+          <table>
+            <thead><tr><th>品牌</th><th>区域</th><th>base_url</th><th>形态</th><th>探测</th><th>启用</th><th></th></tr></thead>
+            <tbody id="sites-body"></tbody>
+          </table>
+        </div>`;
+      const body = document.getElementById("sites-body");
+      body.innerHTML = (data.sites || []).map(s => `
+        <tr>
+          <td>${s.brand}</td><td>${s.region || ""}</td>
+          <td><code>${s.base_url}</code></td><td>${s.form}</td>
+          <td><span class="pill ${s.probe_ratio === "pass" ? "ok" : "bad"}">${s.probe_ratio || "未测"}</span> ${s.probe_reason || ""}</td>
+          <td>${s.enabled ? "是" : "否"}</td>
+          <td><button class="btn wide" data-probe="${s.id}">探测</button></td>
+        </tr>`).join("");
+      body.querySelectorAll("[data-probe]").forEach(btn => {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            await api(`/api/projects/${pid}/sites/${btn.dataset.probe}/probe`, { method: "POST", body: "{}" });
+            await renderSites();
+          } catch (e) { alert(e.message); btn.disabled = false; }
+        };
+      });
+      let candidates = [];
+      document.getElementById("discover-run").onclick = async () => {
+        const brand = document.getElementById("d-brand").value.trim();
+        const root = document.getElementById("d-root").value.trim();
+        const res = await api(`/api/projects/${pid}/sites/discover`, { method: "POST", body: JSON.stringify({ brand, root_domain: root }) });
+        candidates = res.candidates || [];
+        document.getElementById("discover-results").innerHTML = candidates.map((c, i) => `
+          <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0">
+            <input type="checkbox" data-i="${i}" checked />
+            <span><code>${c.url}</code><br/><span class="muted">${c.form} · ${c.region || "?"} · ${c.currency || "?"}</span></span>
+          </label>`).join("") || "无候选";
+        document.getElementById("discover-add").disabled = !candidates.length;
+      };
+      document.getElementById("discover-add").onclick = async () => {
+        const brand = document.getElementById("d-brand").value.trim() || "Brand";
+        const checked = [...document.querySelectorAll("#discover-results input:checked")].map(x => candidates[Number(x.dataset.i)]);
+        await api(`/api/projects/${pid}/sites/batch`, {
+          method: "POST",
+          body: JSON.stringify({
+            brand,
+            sites: checked.map(c => ({ brand, base_url: c.url, region: c.region, form: c.form, currency: c.currency }))
+          })
+        });
+        await renderSites();
+      };
+      document.getElementById("manual-add").onclick = async () => {
+        await api(`/api/projects/${pid}/sites`, {
+          method: "POST",
+          body: JSON.stringify({
+            brand: document.getElementById("m-brand").value.trim() || "手工",
+            base_url: document.getElementById("m-url").value.trim(),
+            region: document.getElementById("m-region").value.trim() || null,
+            form: "手工"
+          })
+        });
+        await renderSites();
+      };
+    }
+
+    async function renderJobs() {
+      await loadProjects();
+      const pid = state.projectId;
+      const sites = await api(`/api/projects/${pid}/sites`);
+      const jobs = await api(`/api/jobs?project_id=${encodeURIComponent(pid)}`);
+      document.getElementById("panel").innerHTML = `
+        <div class="card grid">
+          <button class="btn wide primary" id="run-price">手动触发价格采集（已启用站）</button>
+          <button class="btn wide" id="run-seo">触发 SEO（应未执行）</button>
+          <div class="muted">启用站：${(sites.sites || []).filter(s => s.enabled).map(s => s.brand + " " + (s.region || "")).join("、") || "无"}</div>
+        </div>
+        <div class="table-wrap" style="margin-top:12px">
+          <table><thead><tr><th>id</th><th>类型</th><th>状态</th><th>原因</th><th>更新</th></tr></thead>
+          <tbody>${(jobs.jobs || []).map(j => `<tr><td>${j.id.slice(0,8)}</td><td>${j.data_type}</td><td>${j.status}</td><td>${j.reason || ""}</td><td>${j.updated_at}</td></tr>`).join("")}</tbody>
+          </table>
+        </div>`;
+      document.getElementById("run-price").onclick = async () => {
+        await api("/api/jobs", { method: "POST", body: JSON.stringify({ project_id: pid, data_type: "price" }) });
+        setTimeout(renderJobs, 1500);
+      };
+      document.getElementById("run-seo").onclick = async () => {
+        await api("/api/jobs", { method: "POST", body: JSON.stringify({ project_id: pid, data_type: "seo" }) });
+        setTimeout(renderJobs, 800);
+      };
+    }
+
+    async function render() {
+      if (state.tab === "projects") return renderProjects();
+      if (state.tab === "sites") return renderSites();
+      return renderJobs();
+    }
+
+    document.querySelectorAll(".tabs button").forEach(btn => {
+      btn.onclick = () => {
+        state.tab = btn.dataset.tab;
+        document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-pressed", b === btn ? "true" : "false"));
+        render().catch(e => alert(e.message));
+      };
+    });
+    document.getElementById("project-select").addEventListener("change", (e) => {
+      state.projectId = e.target.value;
+      localStorage.setItem("si_project_id", state.projectId);
+      document.getElementById("project-label").textContent = e.target.selectedOptions[0]?.textContent || "—";
+      render().catch(console.error);
+    });
+    render().catch(e => { document.getElementById("panel").textContent = String(e); });
+  </script>
+</body>
+</html>

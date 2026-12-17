@@ -1,5 +1,25 @@
 # 开发变更
 
+## 2026-12-17T10:00:10Z
+
+落地垂直切片 1：discovery/collectors/storage/api/web + worker/scheduler；raw `.json.gz`；pytest 23 绿；fixture×100 冒烟 + Keychron 真站 products.json 落库；服务 `127.0.0.1:8767` 验收。切片 2 / 底座回写仅里程碑。
+
+## 2026-12-17T09:34:42Z
+
+冻结示意图顶栏为 56px 单行（tokens 本产品独立）；后台同款收紧；边界标签改右上避免压文案。PRD/architecture 小增补站点发现与路径前缀 `base_url`。写出第一个垂直切片计划 `docs/plans/2026-12-17-vertical-slice-collect-store.md`。本轮仍不写业务代码。
+
+## 2026-12-17T09:17:55Z
+
+定点修复布局示意图：独立/外发单列网格消白屏；抽屉改为 fixed；筛选后上下条与动态 KPI/时间窗；后台按项目切换样本；品牌根域名识别多站点勾选流；项目切换时重置看板筛选。仍只改示意图。
+
+## 2026-12-17T08:54:33Z
+
+重做一期布局示意图：纳入底座侧栏宿主态、顶栏 shell、后台顶 Tab、BoardCore 共用渲染、SKU 右侧抽屉、15 行列表内滚与 390 卡片零裁切；新增产品内 `tokens.css`。仍不写业务后端。
+
+## 2026-12-17T07:58:05Z
+
+新增一期关键页面布局示意图（`docs/layout/phase1-wireframes.html`）。只画 shell / board / admin 解耦边界与信息密度，不写业务代码、不接 API。
+
 ## 2026-12-17T07:30:00Z
 
 挂上可离线打开的入口说明页。服务、API 和数据库未启用。展示名从 `manifest.json` 写入侧栏名和这一页的标题。

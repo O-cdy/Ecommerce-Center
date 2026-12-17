@@ -1,0 +1,23 @@
+{
+  "products": [
+    {
+      "id": 200,
+      "handle": "river-fixture",
+      "title": "RIVER Fixture",
+      "vendor": "EcoFlow",
+      "product_type": "Portable",
+      "tags": ["ess"],
+      "featured_image": "https://cdn.example/fixture-de.jpg",
+      "variants": [
+        {
+          "id": 2001,
+          "sku": "FIX-DE-1",
+          "price": "749.00",
+          "compare_at_price": "799.00",
+          "available": true,
+          "option1": "EU"
+        }
+      ]
+    }
+  ]
+}
