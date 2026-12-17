@@ -48,6 +48,11 @@ th, td { border-bottom: 1px solid var(--si-line); padding: 8px; text-align: left
 .pill.ok { background: #ecfdf3; color: #15803d; }
 .pill.bad { background: #fef2f2; color: #b91c1c; }
 .pill.warn { background: #fffbeb; color: #b45309; }
+.flash {
+  margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; font-size: 13px;
+  border: 1px solid var(--si-line); background: #fff;
+}
+.flash.bad { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
 .pager { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; font-size: 12px; }
 .sku-cards { display: none; }
 .sku-card {

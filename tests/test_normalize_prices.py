@@ -12,6 +12,7 @@ from collectors.price.normalize import (
 def test_price_scaling():
     assert price_from_json("19.99") == 1999
     assert price_from_js(1999) == 1999
+    assert price_from_json("12800") == 1280000  # JPY-style integer string *100
 
 
 def test_path_prefix_join():

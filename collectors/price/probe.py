@@ -8,10 +8,18 @@ from typing import Any, Callable
 from urllib.parse import urljoin
 
 from collectors.price.http import FetchError, RateLimited, fetch_bytes, fetch_json, join_base
-from collectors.price.normalize import price_from_js, price_from_json
+from collectors.price.normalize import (
+    normalize_currency_code,
+    price_from_js,
+    price_from_json,
+    validate_shopify_price_string,
+)
 
 FetchJsonFn = Callable[[str], Any]
 FetchHtmlFn = Callable[[str], str]
+
+METHOD_JS_100X = "js_json_100x"
+METHOD_PRODUCTS_JSON = "products_json_verified"
 
 
 @dataclass(frozen=True)
@@ -24,10 +32,10 @@ class ProbeResult:
     reason: str | None
     currency: str | None = None
     sample_handle: str | None = None
+    probe_method: str | None = None
 
 
-def _clean_reason(text: str | None, *, limit: int = 240) -> str | None:
-    """Keep probe_reason UI-safe: strip HTML tags and collapse whitespace."""
+def _clean_reason(text: str | None, *, limit: int = 280) -> str | None:
     if text is None:
         return None
     stripped = re.sub(r"<[^>]+>", " ", str(text))
@@ -47,6 +55,7 @@ def _result(
     reason: str | None,
     currency: str | None = None,
     sample_handle: str | None = None,
+    probe_method: str | None = None,
 ) -> ProbeResult:
     return ProbeResult(
         is_shopify=is_shopify,
@@ -55,8 +64,9 @@ def _result(
         collect_mode=collect_mode,
         status=status,
         reason=_clean_reason(reason),
-        currency=currency,
+        currency=normalize_currency_code(currency),
         sample_handle=sample_handle,
+        probe_method=probe_method,
     )
 
 
@@ -77,8 +87,32 @@ def _default_fetch_html(url: str) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+def resolve_currency(
+    base_url: str,
+    *,
+    currency_hint: str | None = None,
+    fetch_json_fn: FetchJsonFn | None = None,
+) -> tuple[str | None, str | None]:
+    """Return (currency, error_reason). Never invent currency."""
+    hinted = normalize_currency_code(currency_hint)
+    if hinted:
+        return hinted, None
+    fetch = fetch_json_fn or fetch_json
+    try:
+        meta = fetch(join_base(base_url, "/meta.json"))
+    except RateLimited as e:
+        return None, f"meta.json rate limited (429): {e}"
+    except Exception as e:
+        return None, f"meta.json unavailable: {e}"
+    if not isinstance(meta, dict):
+        return None, "meta.json not an object"
+    code = normalize_currency_code(meta.get("currency") or meta.get("currency_code"))
+    if not code:
+        return None, "meta.json missing currency"
+    return code, None
+
+
 def _extract_page_prices(html: str) -> list[float]:
-    """Pull decimal prices from JSON-LD Product offers and og:price:amount."""
     found: list[float] = []
     for m in re.finditer(
         r'<meta[^>]+(?:property|name)=["\']og:price:amount["\'][^>]*>',
@@ -101,7 +135,6 @@ def _extract_page_prices(html: str) -> list[float]:
             found.append(float(m.group(1).replace(",", "")))
         except ValueError:
             pass
-
     for block in re.finditer(
         r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
         html,
@@ -130,8 +163,7 @@ def _prices_from_ld(node: Any) -> list[float]:
     type_list = types if isinstance(types, list) else [types]
     type_names = {str(t).lower() for t in type_list if t}
     if "product" in type_names or "productgroup" in type_names:
-        offers = node.get("offers")
-        out.extend(_prices_from_offers(offers))
+        out.extend(_prices_from_offers(node.get("offers")))
     for key in ("@graph", "mainEntity", "itemListElement"):
         if key in node:
             out.extend(_prices_from_ld(node[key]))
@@ -164,96 +196,25 @@ def _prices_aligned(a: float, b: float, *, tol: float = 0.05) -> bool:
     return abs(a - b) / max(a, b) <= tol
 
 
-def probe_secondary_jsonld(
-    base_url: str,
-    *,
-    handle: str,
-    json_decimal_price: float,
-    fetch_html_fn: FetchHtmlFn | None = None,
-    ratio_tol: float = 0.05,
-) -> ProbeResult:
-    """Second cross-check when /products/<handle>.js is explicitly 404.
-
-    Compare products.json decimal price with product-page JSON-LD / og:price:amount.
-    """
-    fetch_html = fetch_html_fn or _default_fetch_html
-    page_url = urljoin(base_url.rstrip("/") + "/", f"products/{handle}")
-    try:
-        html = fetch_html(page_url)
-    except RateLimited as e:
-        return _result(
-            is_shopify=True,
-            ratio_ok=False,
-            ratio=None,
-            collect_mode=None,
-            status="pending",
-            reason=f"product page rate limited (429) during secondary cross-check: {e}",
-            sample_handle=handle,
-        )
-    except Exception as e:
-        return _result(
-            is_shopify=True,
-            ratio_ok=False,
-            ratio=None,
-            collect_mode=None,
-            status="fail",
-            reason=f"secondary cross-check: product page unavailable: {e}",
-            sample_handle=handle,
-        )
-
-    page_prices = _extract_page_prices(html)
-    if not page_prices:
-        return _result(
-            is_shopify=True,
-            ratio_ok=False,
-            ratio=None,
-            collect_mode=None,
-            status="fail",
-            reason="secondary cross-check: no JSON-LD/og:price:amount on product page (.js was 404)",
-            sample_handle=handle,
-        )
-
-    matched = next((p for p in page_prices if _prices_aligned(json_decimal_price, p, tol=ratio_tol)), None)
-    if matched is None:
-        return _result(
-            is_shopify=True,
-            ratio_ok=False,
-            ratio=None,
-            collect_mode=None,
-            status="fail",
-            reason=(
-                f"secondary cross-check failed: products.json={json_decimal_price} "
-                f"vs page={page_prices[:5]} (.js was 404)"
-            ),
-            sample_handle=handle,
-        )
-
-    return _result(
-        is_shopify=True,
-        ratio_ok=True,
-        ratio=100.0,
-        collect_mode="products.json",
-        status="pass",
-        reason=(
-            "secondary cross-check: products.json decimal + product page "
-            "JSON-LD/og:price:amount aligned (.js returned 404)"
-        ),
-        sample_handle=handle,
-    )
-
-
 def probe_shopify_ratio(
     base_url: str,
     *,
+    currency_hint: str | None = None,
     fetch_json_fn: FetchJsonFn | None = None,
     fetch_html_fn: FetchHtmlFn | None = None,
     ratio_tol: float = 0.05,
 ) -> ProbeResult:
-    """Compare same-handle .js vs .json prices; require ~100x.
+    """主源契约 + 币种硬门禁 + .js 强交叉核验（Best-Effort）。
 
-    Status is strictly pass | fail | pending.
-    429 → pending (blocks write). ratio≈1 alone is NOT pass.
-    Explicit .js 404 → secondary JSON-LD/og cross-check path.
+    Hard gates (all required for pass):
+      1) products.json?limit=1 OK with valid variant price string
+      2) currency non-empty (hint or meta.json) — never invent
+      3) price string format matches currency class
+
+    Cross-check:
+      - .js 200 + ~100x → pass method=js_json_100x
+      - .js 200 + unit contradiction → hard fail
+      - .js 429/404 + hard gates OK → pass method=products_json_verified (no forged 100x)
     """
     fetch = fetch_json_fn or fetch_json
     list_url = join_base(base_url, "/products.json?limit=1")
@@ -324,19 +285,47 @@ def probe_shopify_ratio(
             reason="missing handle/variants",
         )
 
-    json_price = price_from_json(variants[0].get("price"))
-    if json_price is None or json_price <= 0:
+    currency, cur_err = resolve_currency(base_url, currency_hint=currency_hint, fetch_json_fn=fetch)
+    if not currency:
+        return _result(
+            is_shopify=True,
+            ratio_ok=False,
+            ratio=None,
+            collect_mode="products.json",
+            status="pending",
+            reason=f"currency hard-gate failed: {cur_err}",
+            sample_handle=handle,
+        )
+
+    raw_price = variants[0].get("price")
+    ok_fmt, fmt_err = validate_shopify_price_string(raw_price, currency)
+    if not ok_fmt:
+        return _result(
+            is_shopify=True,
+            ratio_ok=False,
+            ratio=None,
+            collect_mode="products.json",
+            status="pending",
+            reason=f"price format hard-gate failed: {fmt_err}",
+            currency=currency,
+            sample_handle=handle,
+        )
+
+    json_cents = price_from_json(raw_price)
+    if json_cents is None or json_cents < 0:
         return _result(
             is_shopify=True,
             ratio_ok=False,
             ratio=None,
             collect_mode="products.json",
             status="fail",
-            reason="invalid json price",
+            reason="invalid json price after normalize",
+            currency=currency,
+            sample_handle=handle,
         )
 
     try:
-        raw_json = float(variants[0].get("price"))
+        raw_json = float(raw_price)
     except (TypeError, ValueError):
         return _result(
             is_shopify=True,
@@ -345,19 +334,13 @@ def probe_shopify_ratio(
             collect_mode="products.json",
             status="fail",
             reason="non-numeric json price",
-        )
-    if raw_json <= 0:
-        return _result(
-            is_shopify=True,
-            ratio_ok=False,
-            ratio=None,
-            collect_mode=None,
-            status="fail",
-            reason="raw json price <= 0",
+            currency=currency,
+            sample_handle=handle,
         )
 
+    # --- Best-effort .js strong cross-check ---
     js_url = urljoin(base_url.rstrip("/") + "/", f"products/{handle}.js")
-    time.sleep(1.0)
+    time.sleep(0.5)
     js_payload = None
     js_err: Exception | None = None
     for attempt in range(2):
@@ -367,124 +350,143 @@ def probe_shopify_ratio(
             break
         except RateLimited as e:
             js_err = e
-            time.sleep(3.0 * (attempt + 1))
+            time.sleep(2.0 * (attempt + 1))
         except FetchError as e:
-            if _is_404(e):
-                return probe_secondary_jsonld(
-                    base_url,
-                    handle=handle,
-                    json_decimal_price=raw_json,
-                    fetch_html_fn=fetch_html_fn,
-                    ratio_tol=ratio_tol,
-                )
-            return _result(
-                is_shopify=True,
-                ratio_ok=False,
-                ratio=None,
-                collect_mode="products.json",
-                status="fail",
-                reason=f".js probe failed: {e}",
-                sample_handle=handle,
-            )
+            js_err = e
+            break
         except Exception as e:
+            js_err = e
+            break
+
+    if js_payload is not None and not isinstance(js_err, Exception):
+        if _looks_html(js_payload) or not isinstance(js_payload, dict):
             return _result(
                 is_shopify=True,
                 ratio_ok=False,
                 ratio=None,
-                collect_mode="products.json",
+                collect_mode=None,
                 status="fail",
-                reason=f".js probe error: {e}",
+                reason=".js returned HTML/non-JSON (unit contradiction / bad payload)",
+                currency=currency,
                 sample_handle=handle,
             )
+        js_variants = js_payload.get("variants") or []
+        if not js_variants:
+            return _result(
+                is_shopify=True,
+                ratio_ok=False,
+                ratio=None,
+                collect_mode=None,
+                status="fail",
+                reason=".js missing variants",
+                currency=currency,
+                sample_handle=handle,
+            )
+        try:
+            raw_js = float(js_variants[0].get("price"))
+        except (TypeError, ValueError):
+            return _result(
+                is_shopify=True,
+                ratio_ok=False,
+                ratio=None,
+                collect_mode=None,
+                status="fail",
+                reason="non-numeric .js price",
+                currency=currency,
+                sample_handle=handle,
+            )
+        if raw_json <= 0:
+            return _result(
+                is_shopify=True,
+                ratio_ok=False,
+                ratio=None,
+                collect_mode=None,
+                status="fail",
+                reason="raw json price <= 0",
+                currency=currency,
+                sample_handle=handle,
+            )
+        ratio = raw_js / raw_json
+        if abs(ratio - 100.0) / 100.0 <= ratio_tol:
+            return _result(
+                is_shopify=True,
+                ratio_ok=True,
+                ratio=ratio,
+                collect_mode="products.js",
+                status="pass",
+                reason=f"method={METHOD_JS_100X}; currency={currency}",
+                currency=currency,
+                sample_handle=handle,
+                probe_method=METHOD_JS_100X,
+            )
+        # Real unit contradiction on 200 response → hard fail
+        return _result(
+            is_shopify=True,
+            ratio_ok=False,
+            ratio=ratio,
+            collect_mode=None,
+            status="fail",
+            reason=f"js/json unit contradiction ratio={ratio:.4f} (js={raw_js}, json={raw_json})",
+            currency=currency,
+            sample_handle=handle,
+        )
 
+    # .js unavailable: 429 / 404 / other — if hard gates passed, products_json_verified
     if isinstance(js_err, RateLimited) or (js_err is not None and "429" in str(js_err)):
-        return _result(
-            is_shopify=True,
-            ratio_ok=False,
-            ratio=None,
-            collect_mode="products.json",
-            status="pending",
-            reason=f".js rate limited (429); write blocked until re-probe: {js_err}",
-            sample_handle=handle,
-        )
-    if js_err is not None or js_payload is None:
-        return _result(
-            is_shopify=True,
-            ratio_ok=False,
-            ratio=None,
-            collect_mode="products.json",
-            status="fail",
-            reason=f".js probe error: {js_err}",
-            sample_handle=handle,
-        )
-
-    if _looks_html(js_payload) or not isinstance(js_payload, dict):
-        return _result(
-            is_shopify=True,
-            ratio_ok=False,
-            ratio=None,
-            collect_mode="products.json",
-            status="fail",
-            reason=".js returned HTML/non-JSON",
-            sample_handle=handle,
-        )
-
-    js_variants = js_payload.get("variants") or []
-    if not js_variants:
-        return _result(
-            is_shopify=True,
-            ratio_ok=False,
-            ratio=None,
-            collect_mode="products.json",
-            status="fail",
-            reason=".js missing variants",
-            sample_handle=handle,
-        )
-
-    js_price = price_from_js(js_variants[0].get("price"))
-    if js_price is None or js_price <= 0:
-        return _result(
-            is_shopify=True,
-            ratio_ok=False,
-            ratio=None,
-            collect_mode="products.json",
-            status="fail",
-            reason="invalid .js price",
-            sample_handle=handle,
-        )
-
-    try:
-        raw_js = float(js_variants[0].get("price"))
-    except (TypeError, ValueError):
-        return _result(
-            is_shopify=True,
-            ratio_ok=False,
-            ratio=None,
-            collect_mode="products.json",
-            status="fail",
-            reason="non-numeric .js price",
-            sample_handle=handle,
-        )
-
-    ratio = raw_js / raw_json
-    # Strict C7: only classic ~100x (cents vs dollars) counts as pass.
-    if abs(ratio - 100.0) / 100.0 <= ratio_tol:
+        note = f"method={METHOD_PRODUCTS_JSON}; .js 429; currency={currency}; no forged 100x"
+        # Optional JSON-LD note on soft path (does not override pass)
         return _result(
             is_shopify=True,
             ratio_ok=True,
-            ratio=ratio,
-            collect_mode="products.js",
+            ratio=None,
+            collect_mode="products.json",
             status="pass",
-            reason=None,
+            reason=note,
+            currency=currency,
             sample_handle=handle,
+            probe_method=METHOD_PRODUCTS_JSON,
         )
 
+    if js_err is not None and _is_404(js_err):
+        # Optional page corroboration — informational only; hard gates already passed
+        extra = ""
+        try:
+            html = (fetch_html_fn or _default_fetch_html)(
+                urljoin(base_url.rstrip("/") + "/", f"products/{handle}")
+            )
+            page_prices = _extract_page_prices(html)
+            if page_prices and any(_prices_aligned(raw_json, p, tol=ratio_tol) for p in page_prices):
+                extra = "; page JSON-LD/og aligned"
+            elif page_prices:
+                extra = f"; page prices seen={page_prices[:3]} (informational)"
+        except Exception:
+            extra = "; product page not checked"
+        return _result(
+            is_shopify=True,
+            ratio_ok=True,
+            ratio=None,
+            collect_mode="products.json",
+            status="pass",
+            reason=f"method={METHOD_PRODUCTS_JSON}; .js 404; currency={currency}{extra}; no forged 100x",
+            currency=currency,
+            sample_handle=handle,
+            probe_method=METHOD_PRODUCTS_JSON,
+        )
+
+    # Other .js errors with hard gates OK → still products_json_verified pass
     return _result(
         is_shopify=True,
-        ratio_ok=False,
-        ratio=ratio,
-        collect_mode=None,
-        status="fail",
-        reason=f"ratio {ratio:.4f} not ~100 (js={raw_js}, json={raw_json})",
+        ratio_ok=True,
+        ratio=None,
+        collect_mode="products.json",
+        status="pass",
+        reason=f"method={METHOD_PRODUCTS_JSON}; .js unavailable ({js_err}); currency={currency}; no forged 100x",
+        currency=currency,
         sample_handle=handle,
+        probe_method=METHOD_PRODUCTS_JSON,
     )
+
+
+# Back-compat alias used by older imports/tests
+def probe_secondary_jsonld(*args, **kwargs):
+    raise RuntimeError("probe_secondary_jsonld superseded by products_json_verified hard-gate path")

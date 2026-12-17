@@ -23,6 +23,7 @@
     </div>
   </header>
   <main class="pane">
+    <div id="flash" class="flash" hidden></div>
     <div class="tabs">
       <button type="button" class="btn wide" data-tab="projects" aria-pressed="true">项目</button>
       <button type="button" class="btn wide" data-tab="sites" aria-pressed="false">品牌站点 / 探测</button>
@@ -31,13 +32,41 @@
     <div id="panel"></div>
   </main>
   <script>
-    const state = { tab: "projects", projectId: localStorage.getItem("si_project_id") || "" };
+    const state = {
+      tab: "projects",
+      projectId: localStorage.getItem("si_project_id") || "",
+      renderSeq: 0,
+      draft: { id: "", name: "" },
+    };
+
+    function showError(msg) {
+      const el = document.getElementById("flash");
+      el.hidden = false;
+      el.className = "flash bad";
+      el.textContent = String(msg || "未知错误");
+    }
+    function clearError() {
+      const el = document.getElementById("flash");
+      el.hidden = true;
+      el.textContent = "";
+    }
 
     async function api(path, opts) {
-      const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...(opts || {}) });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(data.detail || r.statusText);
-      return data;
+      try {
+        const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...(opts || {}) });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          const detail = data.detail;
+          const msg = typeof detail === "string" ? detail
+            : Array.isArray(detail) ? detail.map(d => d.msg || JSON.stringify(d)).join("; ")
+            : (r.statusText || ("HTTP " + r.status));
+          throw new Error(msg);
+        }
+        return data;
+      } catch (e) {
+        showError(e.message || e);
+        throw e;
+      }
     }
 
     function escapeHtml(value) {
@@ -52,47 +81,63 @@
     function probePill(status) {
       const s = status || "pending";
       const cls = s === "pass" ? "ok" : (s === "pending" ? "warn" : "bad");
-      const label = s === "pass" ? "pass" : (s === "pending" ? "pending" : "fail");
-      return `<span class="pill ${cls}">${escapeHtml(label)}</span>`;
+      return `<span class="pill ${cls}">${escapeHtml(s)}</span>`;
     }
 
-    async function loadProjects() {
+    async function refreshProjectSelect() {
       const data = await api("/api/projects");
       const sel = document.getElementById("project-select");
-      sel.innerHTML = (data.projects || []).map(p => `<option value="${p.id}">${p.name}</option>`).join("");
-      if (state.projectId) sel.value = state.projectId;
+      const prev = state.projectId;
+      sel.innerHTML = (data.projects || []).map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
+      if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
       state.projectId = sel.value;
       localStorage.setItem("si_project_id", state.projectId || "");
       document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
       return data.projects || [];
     }
 
-    async function renderProjects() {
-      const projects = await loadProjects();
+    async function renderProjects(seq) {
+      const projects = await refreshProjectSelect();
+      if (seq !== state.renderSeq) return;
       document.getElementById("panel").innerHTML = `
         <div class="card grid">
-          <div class="field">新建 project_id <input id="new-id" placeholder="portable-ess" /></div>
-          <div class="field">名称 <input id="new-name" placeholder="便携储能" /></div>
+          <div class="field">新建 project_id <input id="new-id" placeholder="portable-ess" value="${escapeHtml(state.draft.id)}" /></div>
+          <div class="field">名称 <input id="new-name" placeholder="便携储能" value="${escapeHtml(state.draft.name)}" /></div>
           <button class="btn wide primary" id="create-project">创建项目</button>
         </div>
         <div class="table-wrap" style="margin-top:12px">
           <table><thead><tr><th>名称</th><th>id</th><th>币种</th><th>启用</th></tr></thead>
-          <tbody>${projects.map(p => `<tr><td>${p.name}</td><td>${p.id}</td><td>${p.base_currency}</td><td>${p.enabled ? "是" : "否"}</td></tr>`).join("")}</tbody>
+          <tbody>${projects.map(p => `<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.id)}</td><td>${escapeHtml(p.base_currency)}</td><td>${p.enabled ? "是" : "否"}</td></tr>`).join("")}</tbody>
           </table>
         </div>`;
+      const idInput = document.getElementById("new-id");
+      const nameInput = document.getElementById("new-name");
+      idInput.addEventListener("input", () => { state.draft.id = idInput.value; });
+      nameInput.addEventListener("input", () => { state.draft.name = nameInput.value; });
       document.getElementById("create-project").onclick = async () => {
-        const id = document.getElementById("new-id").value.trim();
-        const name = document.getElementById("new-name").value.trim();
-        await api("/api/projects", { method: "POST", body: JSON.stringify({ id, name }) });
-        state.projectId = id;
-        await render();
+        clearError();
+        try {
+          const id = idInput.value.trim();
+          const name = nameInput.value.trim();
+          if (!id || !name) { showError("project_id 与名称不能为空"); return; }
+          await api("/api/projects", { method: "POST", body: JSON.stringify({ id, name }) });
+          state.projectId = id;
+          state.draft = { id: "", name: "" };
+          await render();
+        } catch (_e) { /* shown */ }
       };
     }
 
-    async function renderSites() {
-      await loadProjects();
+    async function renderSites(seq) {
+      await refreshProjectSelect();
+      if (seq !== state.renderSeq) return;
       const pid = state.projectId;
+      if (!pid) {
+        document.getElementById("panel").innerHTML = `<div class="muted">请先创建项目</div>`;
+        return;
+      }
       const data = await api(`/api/projects/${pid}/sites`);
+      if (seq !== state.renderSeq) return;
       document.getElementById("panel").innerHTML = `
         <div class="card grid">
           <strong>输入品牌根域名 → 识别旗下站点 → 勾选纳入采集</strong>
@@ -106,11 +151,12 @@
           <div class="field">品牌 <input id="m-brand" /></div>
           <div class="field">base_url（可含 /de） <input id="m-url" placeholder="https://www.example.com/de" /></div>
           <div class="field">区域 <input id="m-region" placeholder="DE" /></div>
+          <div class="field">币种（可选，优先 meta.json） <input id="m-currency" placeholder="USD" /></div>
           <button class="btn wide" id="manual-add">手工加入</button>
         </div>
         <div class="table-wrap" style="margin-top:12px">
           <table>
-            <thead><tr><th>品牌</th><th>区域</th><th>base_url</th><th>形态</th><th>探测</th><th>启用</th><th></th></tr></thead>
+            <thead><tr><th>品牌</th><th>区域</th><th>base_url</th><th>形态</th><th>探测</th><th>方法</th><th>启用</th><th></th></tr></thead>
             <tbody id="sites-body"></tbody>
           </table>
         </div>`;
@@ -120,103 +166,135 @@
           <td>${escapeHtml(s.brand)}</td><td>${escapeHtml(s.region || "")}</td>
           <td><code>${escapeHtml(s.base_url)}</code></td><td>${escapeHtml(s.form)}</td>
           <td>${probePill(s.probe_status || s.probe_ratio)} ${escapeHtml(s.probe_reason || "")}</td>
+          <td class="muted">${escapeHtml(s.probe_method || "")}</td>
           <td>${s.enabled ? "是" : "否"}</td>
           <td><button type="button" class="btn wide" data-probe="${escapeHtml(s.id)}">探测</button></td>
         </tr>`).join("");
-      body.querySelectorAll("[data-probe]").forEach(btn => {
+      body.querySelectorAll("button[data-probe]").forEach(btn => {
         btn.onclick = async () => {
+          clearError();
           btn.disabled = true;
           try {
             await api(`/api/projects/${pid}/sites/${btn.dataset.probe}/probe`, { method: "POST", body: "{}" });
-            await renderSites();
-          } catch (e) { alert(e.message); btn.disabled = false; }
+            await renderSites(state.renderSeq);
+          } catch (_e) { btn.disabled = false; }
         };
       });
       let candidates = [];
       document.getElementById("discover-run").onclick = async () => {
-        const brand = document.getElementById("d-brand").value.trim();
-        const root = document.getElementById("d-root").value.trim();
-        const res = await api(`/api/projects/${pid}/sites/discover`, { method: "POST", body: JSON.stringify({ brand, root_domain: root }) });
-        candidates = res.candidates || [];
-        document.getElementById("discover-results").innerHTML = candidates.map((c, i) => `
-          <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0">
-            <input type="checkbox" data-i="${i}" checked />
-            <span><code>${c.url}</code><br/><span class="muted">${c.form} · ${c.region || "?"} · ${c.currency || "?"}</span></span>
-          </label>`).join("") || "无候选";
-        document.getElementById("discover-add").disabled = !candidates.length;
+        clearError();
+        try {
+          const brand = document.getElementById("d-brand").value.trim();
+          const root = document.getElementById("d-root").value.trim();
+          const res = await api(`/api/projects/${pid}/sites/discover`, { method: "POST", body: JSON.stringify({ brand, root_domain: root }) });
+          candidates = res.candidates || [];
+          document.getElementById("discover-results").innerHTML = candidates.map((c, i) => `
+            <label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0">
+              <input type="checkbox" data-i="${i}" checked />
+              <span><code>${escapeHtml(c.url)}</code><br/><span class="muted">${escapeHtml(c.form)} · ${escapeHtml(c.region || "?")} · ${escapeHtml(c.currency || "?")}</span></span>
+            </label>`).join("") || "无候选";
+          document.getElementById("discover-add").disabled = !candidates.length;
+        } catch (_e) {}
       };
       document.getElementById("discover-add").onclick = async () => {
-        const brand = document.getElementById("d-brand").value.trim() || "Brand";
-        const checked = [...document.querySelectorAll("#discover-results input:checked")].map(x => candidates[Number(x.dataset.i)]);
-        await api(`/api/projects/${pid}/sites/batch`, {
-          method: "POST",
-          body: JSON.stringify({
-            brand,
-            sites: checked.map(c => ({ brand, base_url: c.url, region: c.region, form: c.form, currency: c.currency }))
-          })
-        });
-        await renderSites();
+        clearError();
+        try {
+          const brand = document.getElementById("d-brand").value.trim() || "Brand";
+          const checked = [...document.querySelectorAll("#discover-results input:checked")].map(x => candidates[Number(x.dataset.i)]);
+          await api(`/api/projects/${pid}/sites/batch`, {
+            method: "POST",
+            body: JSON.stringify({
+              brand,
+              sites: checked.map(c => ({ brand, base_url: c.url, region: c.region, form: c.form, currency: c.currency }))
+            })
+          });
+          await renderSites(state.renderSeq);
+        } catch (_e) {}
       };
       document.getElementById("manual-add").onclick = async () => {
-        await api(`/api/projects/${pid}/sites`, {
-          method: "POST",
-          body: JSON.stringify({
-            brand: document.getElementById("m-brand").value.trim() || "手工",
-            base_url: document.getElementById("m-url").value.trim(),
-            region: document.getElementById("m-region").value.trim() || null,
-            form: "手工"
-          })
-        });
-        await renderSites();
+        clearError();
+        try {
+          await api(`/api/projects/${pid}/sites`, {
+            method: "POST",
+            body: JSON.stringify({
+              brand: document.getElementById("m-brand").value.trim() || "手工",
+              base_url: document.getElementById("m-url").value.trim(),
+              region: document.getElementById("m-region").value.trim() || null,
+              currency: document.getElementById("m-currency").value.trim() || null,
+              form: "手工"
+            })
+          });
+          await renderSites(state.renderSeq);
+        } catch (_e) {}
       };
     }
 
-    async function renderJobs() {
-      await loadProjects();
+    async function renderJobs(seq) {
+      await refreshProjectSelect();
+      if (seq !== state.renderSeq) return;
       const pid = state.projectId;
+      if (!pid) {
+        document.getElementById("panel").innerHTML = `<div class="muted">请先创建项目</div>`;
+        return;
+      }
       const sites = await api(`/api/projects/${pid}/sites`);
+      if (seq !== state.renderSeq) return;
       const jobs = await api(`/api/jobs?project_id=${encodeURIComponent(pid)}`);
+      if (seq !== state.renderSeq) return;
       document.getElementById("panel").innerHTML = `
         <div class="card grid">
           <button class="btn wide primary" id="run-price">手动触发价格采集（已启用站）</button>
           <button class="btn wide" id="run-seo">触发 SEO（应未执行）</button>
-          <div class="muted">启用站：${(sites.sites || []).filter(s => s.enabled).map(s => s.brand + " " + (s.region || "")).join("、") || "无"}</div>
+          <div class="muted">启用站：${(sites.sites || []).filter(s => s.enabled).map(s => escapeHtml(s.brand + " " + (s.region || ""))).join("、") || "无"}</div>
         </div>
         <div class="table-wrap" style="margin-top:12px">
           <table><thead><tr><th>id</th><th>类型</th><th>状态</th><th>原因</th><th>更新</th></tr></thead>
-          <tbody>${(jobs.jobs || []).map(j => `<tr><td>${j.id.slice(0,8)}</td><td>${j.data_type}</td><td>${j.status}</td><td>${j.reason || ""}</td><td>${j.updated_at}</td></tr>`).join("")}</tbody>
+          <tbody>${(jobs.jobs || []).map(j => `<tr><td>${escapeHtml(j.id.slice(0,8))}</td><td>${escapeHtml(j.data_type)}</td><td>${escapeHtml(j.status)}</td><td>${escapeHtml(j.reason || "")}</td><td>${escapeHtml(j.updated_at)}</td></tr>`).join("")}</tbody>
           </table>
         </div>`;
       document.getElementById("run-price").onclick = async () => {
-        await api("/api/jobs", { method: "POST", body: JSON.stringify({ project_id: pid, data_type: "price" }) });
-        setTimeout(renderJobs, 1500);
+        clearError();
+        try {
+          await api("/api/jobs", { method: "POST", body: JSON.stringify({ project_id: pid, data_type: "price" }) });
+          setTimeout(() => render().catch(() => {}), 1500);
+        } catch (_e) {}
       };
       document.getElementById("run-seo").onclick = async () => {
-        await api("/api/jobs", { method: "POST", body: JSON.stringify({ project_id: pid, data_type: "seo" }) });
-        setTimeout(renderJobs, 800);
+        clearError();
+        try {
+          await api("/api/jobs", { method: "POST", body: JSON.stringify({ project_id: pid, data_type: "seo" }) });
+          setTimeout(() => render().catch(() => {}), 800);
+        } catch (_e) {}
       };
     }
 
     async function render() {
-      if (state.tab === "projects") return renderProjects();
-      if (state.tab === "sites") return renderSites();
-      return renderJobs();
+      const seq = ++state.renderSeq;
+      clearError();
+      try {
+        if (state.tab === "projects") return await renderProjects(seq);
+        if (state.tab === "sites") return await renderSites(seq);
+        return await renderJobs(seq);
+      } catch (e) {
+        if (seq === state.renderSeq) showError(e.message || e);
+      }
     }
 
     document.querySelectorAll(".tabs button").forEach(btn => {
       btn.onclick = () => {
         state.tab = btn.dataset.tab;
         document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-pressed", b === btn ? "true" : "false"));
-        render().catch(e => alert(e.message));
+        render();
       };
     });
     document.getElementById("project-select").addEventListener("change", (e) => {
       state.projectId = e.target.value;
       localStorage.setItem("si_project_id", state.projectId);
       document.getElementById("project-label").textContent = e.target.selectedOptions[0]?.textContent || "—";
-      render().catch(console.error);
+      // Only re-render data tabs; preserve project draft when staying on projects unless intentional switch
+      render();
     });
-    render().catch(e => { document.getElementById("panel").textContent = String(e); });
+    render();
   </script>
 </body>
 </html>

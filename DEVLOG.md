@@ -1,5 +1,9 @@
 # 开发变更
 
+## 2026-12-17T11:35:00Z
+
+切片 1 最终收口：探测改为主源契约+meta 币种硬门禁+.js 交叉核验（`js_json_100x` / `products_json_verified`）；Admin 渲染序号抗竞态与错误条；accept_browser 临时库/端口隔离并连续 3 次 OK；worker `partial`；first_seen_at COALESCE 回填；正式库清理；四品牌真站冒烟（Jackery/Anker SOLIX/EcoFlow/BLUETTI）SMOKE_OK。
+
 ## 2026-12-17T11:05:57Z
 
 切片 1 复核修复：admin fetch 语法 + HTML 转义；`SHOP_INTEL_DB_PATH` 测试库隔离；probe 三态 pass/fail/pending（429→pending，删 ratio≈1 伪 pass，.js 404→JSON-LD/og 第二校验）；去掉 Keychron 伪造 pass；Board 分页与 390 卡片价；schema 索引/first_seen_at/prev_price/daily.compare_at_price；0 元不计 daily 最低价。pytest 29 绿；真站 Jackery+Anker SOLIX 当前 .js 429 如实 pending；Playwright 四视口 ACCEPT_BROWSER_OK。

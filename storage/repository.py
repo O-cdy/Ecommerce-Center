@@ -61,6 +61,7 @@ class Repository:
         probe_status: str | None = None,
         probe_ratio: str | None = None,
         probe_reason: str | None = None,
+        probe_method: str | None = None,
     ) -> str:
         now = _utc_now()
         sid = site_id or _id()
@@ -78,6 +79,7 @@ class Repository:
                   probe_status=COALESCE(?, probe_status),
                   probe_ratio=COALESCE(?, probe_ratio),
                   probe_reason=COALESCE(?, probe_reason),
+                  probe_method=COALESCE(?, probe_method),
                   updated_at=?
                 WHERE id=?
                 """,
@@ -92,6 +94,7 @@ class Repository:
                     probe_status,
                     probe_ratio,
                     probe_reason,
+                    probe_method,
                     now,
                     sid,
                 ),
@@ -101,9 +104,9 @@ class Repository:
             """
             INSERT INTO sites(
               id, project_id, brand, region, base_url, form, currency, enabled,
-              is_shopify, collect_mode, probe_status, probe_ratio, probe_reason,
+              is_shopify, collect_mode, probe_status, probe_ratio, probe_reason, probe_method,
               created_at, updated_at
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 sid,
@@ -119,6 +122,7 @@ class Repository:
                 probe_status,
                 probe_ratio,
                 probe_reason,
+                probe_method,
                 now,
                 now,
             ),
@@ -147,11 +151,12 @@ class Repository:
         probe_reason: str | None,
         enabled: bool,
         currency: str | None = None,
+        probe_method: str | None = None,
     ) -> None:
         self.conn.execute(
             """
             UPDATE sites SET is_shopify=?, collect_mode=?, probe_status=?, probe_ratio=?,
-              probe_reason=?, enabled=?, currency=COALESCE(?, currency), updated_at=?
+              probe_reason=?, probe_method=?, enabled=?, currency=COALESCE(?, currency), updated_at=?
             WHERE id=?
             """,
             (
@@ -160,6 +165,7 @@ class Repository:
                 probe_status,
                 probe_ratio,
                 probe_reason,
+                probe_method,
                 1 if enabled else 0,
                 currency,
                 _utc_now(),
@@ -241,11 +247,13 @@ class Repository:
         try:
             for fact in facts:
                 product_id, variant_id, prev = self._ensure_product_variant(project_id, site_id, fact)
+                prev_compare = None if prev is None or prev["compare_at_price"] is None else int(prev["compare_at_price"])
+                fact_compare = None if fact.compare_at_price is None else int(fact.compare_at_price)
                 changed = (
                     prev is None
-                    or prev["price"] != fact.price
-                    or (prev["compare_at_price"] or None) != fact.compare_at_price
-                    or bool(prev["available"]) != fact.available
+                    or int(prev["price"]) != int(fact.price)
+                    or prev_compare != fact_compare
+                    or bool(prev["available"]) != bool(fact.available)
                 )
                 self.conn.execute(
                     """
@@ -425,7 +433,7 @@ class Repository:
             self.conn.execute(
                 """
                 UPDATE products SET title=?, vendor=?, product_type=?, tags=?, featured_image=?,
-                  source_url=?, updated_at=? WHERE id=?
+                  source_url=?, first_seen_at=COALESCE(first_seen_at, ?), updated_at=? WHERE id=?
                 """,
                 (
                     fact.title,
@@ -434,6 +442,7 @@ class Repository:
                     json.dumps(fact.tags or [], ensure_ascii=False),
                     fact.featured_image,
                     fact.source_url,
+                    now,
                     now,
                     product_id,
                 ),
@@ -474,7 +483,8 @@ class Repository:
             ever = 1 if (var["ever_available"] or fact.available) else 0
             self.conn.execute(
                 """
-                UPDATE variants SET sku=?, option_values=?, ever_available=?, product_id=?, updated_at=?
+                UPDATE variants SET sku=?, option_values=?, ever_available=?, product_id=?,
+                  first_seen_at=COALESCE(first_seen_at, ?), updated_at=?
                 WHERE id=?
                 """,
                 (
@@ -482,6 +492,7 @@ class Repository:
                     json.dumps(fact.option_values or {}, ensure_ascii=False),
                     ever,
                     product_id,
+                    now,
                     now,
                     variant_id,
                 ),

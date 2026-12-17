@@ -83,6 +83,7 @@ class JobWorker:
 
         bday = scope.get("business_date") or business_date_today()
         errors: list[str] = []
+        facts_written = 0
         for site_id in site_ids:
             site = repo.get_site(site_id)
             if not site:
@@ -110,7 +111,8 @@ class JobWorker:
             for batch in collector.iter_pages(cjob):
                 if batch.error_message:
                     errors.append(f"{site_id} page {batch.page}: {batch.error_message}")
-                    # stop this site on hard failure (429 / endpoint down)
+                    # stop this site on hard failure (429 / disconnect);
+                    # only upsert facts already yielded — never invent 下架 for unread pages
                     break
                 if batch.facts:
                     repo.apply_page_batch(
@@ -120,15 +122,13 @@ class JobWorker:
                         batch=batch,
                     )
                     wrote += len(batch.facts)
-            if wrote == 0 and site_id not in "".join(errors):
-                # site produced no facts and no explicit error already recorded
-                pass
+                    facts_written += len(batch.facts)
+            if wrote == 0 and not any(site_id in e for e in errors):
+                errors.append(f"site {site_id} produced no facts")
 
-        has_data = bool(project_id and repo.list_latest_skus(project_id))
-        if errors and not has_data:
-            repo.update_job(job["id"], status="失败", reason="; ".join(errors)[:800], finished=True)
-        elif errors:
-            repo.update_job(job["id"], status="成功", reason="partial: " + "; ".join(errors)[:800], finished=True)
+        if errors:
+            status = "partial" if facts_written > 0 else "失败"
+            repo.update_job(job["id"], status=status, reason="; ".join(errors)[:800], finished=True)
         else:
             repo.update_job(job["id"], status="成功", reason=None, finished=True)
 

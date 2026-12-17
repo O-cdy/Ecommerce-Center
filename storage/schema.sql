@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS sites (
   probe_status TEXT,
   probe_ratio TEXT,
   probe_reason TEXT,
+  probe_method TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(project_id, base_url)

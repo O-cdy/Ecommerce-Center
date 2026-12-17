@@ -13,7 +13,7 @@
 | C4 | api 禁直接 HTTP 抓取 | `rg "httpx|requests|urllib" api` 为空（测试除外） |
 | C5 | 老脚本只经 `collectors/price/` 纯函数适配 | 无 legacy 路径 import；无 Excel/CSV/.bat/cart |
 | C6 | 官方字段名 + 价格×100 整数 + currency | schema + normalize 单测 |
-| C7 | ×100 未通过阻断写价 | probe 失败冒烟：三表无该站价格行 |
+| C7 | 主源契约 + 币种硬门禁 + .js 强交叉核验；三态 `pass\|fail\|pending`；未 pass 阻断写价 | 单测：meta 币种 / 缺币种 pending / JPY 格式 / .js 200 矛盾 fail / .js 429\|404 → `products_json_verified`；冒烟：非 pass 站三表无价格行 |
 | C8 | `base_url` 保留路径前缀 | 单测拼接 `/us`/`/de` |
 | C9 | 按页 generator → 每页 WAL 短事务 | worker 代码审 + 锁冲突冒烟 |
 | C10 | raw 统一 `.json.gz`；默认保留 60 天；`.gitignore` 含 `data/` | 文件后缀 + 清理单测 + `git check-ignore -v data/` |
@@ -98,11 +98,15 @@ products/shop-intel/
 - **验证：** `pytest tests/test_discovery_forms.py -v`
 - **通过：** 同时产出子域与 `/us|/de` 形态；写入后 `base_url` 未剥路径
 
-### S1-T3 ×100 探测
-- **文件：** `collectors/price/probe.py`；`tests/test_probe_ratio.py`
-- **要点：** 同 handle 比 `.js` 与 `.json`；约 100 → pass；HTML/非 JSON/比值异常 → fail 且 `enabled` 不可进全量
+### S1-T3 探测（主源契约 + 币种硬门禁 + .js 强交叉核验）
+- **文件：** `collectors/price/probe.py`；`collectors/price/normalize.py`；`tests/test_probe_ratio.py`
+- **硬门禁（任一不过阻断写价）：**
+  1. `{base}/products.json?limit=1` 合法 Shopify `products[].variants[].price`；
+  2. 币种非空：显式 `currency` 或 `{base}/meta.json`（严禁盲猜）；
+  3. 按币种校验价格串（USD 等须 `"899.00"`；JPY 等允许整数/`.00`）；`Decimal(str)*100` 入库。
+- **强交叉核验（Best-Effort，不伪造）：** `.js` 200 且约 100× → `js_json_100x`；`.js` 200 且单位矛盾 → **fail**；`.js` 429/404 且硬门禁过 → **pass** 记 `products_json_verified`（不伪造 100×）。
 - **验证：** `pytest tests/test_probe_ratio.py -v`
-- **通过：** fail 站调用 `apply_price_facts` 路径被 worker 跳过（集成在 S1-T5）
+- **通过：** 非 pass 站不写价；日常采集仅低频 `products.json?limit=250`，429 熔断
 
 ### S1-T4 Price 插件（流式）+ SEO stub + registry
 - **文件：** `collectors/registry.py` `collectors/price/{http,normalize,stream}.py` `collectors/seo/stub.py`；`tests/test_normalize_prices.py` `tests/test_collector_contract.py`

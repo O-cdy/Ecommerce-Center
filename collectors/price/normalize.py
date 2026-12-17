@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urljoin
@@ -18,27 +20,90 @@ MARKET_CURRENCY = {
     "au": "AUD",
 }
 
+# ISO currencies that typically have 0 minor units in Shopify storefront JSON.
+ZERO_DECIMAL_CURRENCIES = {
+    "JPY",
+    "KRW",
+    "VND",
+    "CLP",
+    "ISK",
+    "UGX",
+    "XAF",
+    "XOF",
+    "XPF",
+}
+
+# Decimal currencies require an explicit fractional part (Shopify storefront style "899.00").
+_DECIMAL_PRICE_RE = re.compile(r"^\d+\.\d{1,2}$")
+_ZERO_DECIMAL_PRICE_RE = re.compile(r"^\d+(\.0+)?$")
+_CURRENCY_RE = re.compile(r"^[A-Za-z]{3}$")
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+def normalize_currency_code(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip().upper()
+    if not _CURRENCY_RE.match(text):
+        return None
+    return text
+
+
+def is_zero_decimal_currency(currency: str | None) -> bool:
+    code = normalize_currency_code(currency)
+    return bool(code and code in ZERO_DECIMAL_CURRENCIES)
+
+
+def validate_shopify_price_string(raw: Any, currency: str | None) -> tuple[bool, str | None]:
+    """Validate products.json price string against currency formatting rules."""
+    if raw is None or raw == "":
+        return False, "empty price"
+    text = str(raw).strip()
+    code = normalize_currency_code(currency)
+    if not code:
+        return False, "currency required for price format check"
+    try:
+        dec = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return False, f"non-numeric price: {text}"
+    if dec < 0:
+        return False, f"negative price: {text}"
+    if is_zero_decimal_currency(code):
+        if not _ZERO_DECIMAL_PRICE_RE.match(text):
+            return False, f"zero-decimal currency {code} expects integer/.00 string, got {text}"
+    else:
+        if not _DECIMAL_PRICE_RE.match(text):
+            return False, f"decimal currency {code} expects standard decimal string, got {text}"
+    return True, None
+
+
 def price_from_js(value: Any) -> int | None:
     if value is None or value == "":
         return None
-    return int(round(float(value)))
+    try:
+        return int(Decimal(str(value)))
+    except (InvalidOperation, ValueError):
+        return None
 
 
 def price_from_json(value: Any) -> int | None:
+    """Shopify products.json price → integer minor units via Decimal(str)*100."""
     if value is None or value == "":
         return None
-    return int(round(float(value) * 100))
+    try:
+        return int(Decimal(str(value)) * 100)
+    except (InvalidOperation, ValueError):
+        return None
 
 
 def infer_currency(base_url: str, hint: str | None = None) -> str:
-    if hint:
-        return hint.upper()
-    # path token
+    """Prefer explicit hint; never invent silently for probe hard-gate (probe uses meta.json)."""
+    code = normalize_currency_code(hint)
+    if code:
+        return code
     from urllib.parse import urlparse
 
     p = urlparse(base_url)
