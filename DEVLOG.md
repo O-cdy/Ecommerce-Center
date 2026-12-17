@@ -1,5 +1,9 @@
 # 开发变更
 
+## 2026-12-17T12:10:00Z
+
+切片 1 彻底收口：smoke/accept 默认临时库零污染；accept 去掉 UI 硬编码等待；`delete_site` 外键安全删除；正式库重建后经 API 四品牌全量采集（Jackery/Anker/EcoFlow/BLUETTI），Anker 占位价原样入库。
+
 ## 2026-12-17T11:35:00Z
 
 切片 1 最终收口：探测改为主源契约+meta 币种硬门禁+.js 交叉核验（`js_json_100x` / `products_json_verified`）；Admin 渲染序号抗竞态与错误条；accept_browser 临时库/端口隔离并连续 3 次 OK；worker `partial`；first_seen_at COALESCE 回填；正式库清理；四品牌真站冒烟（Jackery/Anker SOLIX/EcoFlow/BLUETTI）SMOKE_OK。

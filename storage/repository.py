@@ -140,6 +140,20 @@ class Repository:
         row = self.conn.execute("SELECT * FROM sites WHERE id=?", (site_id,)).fetchone()
         return dict(row) if row else None
 
+    def delete_site(self, site_id: str) -> bool:
+        """FK-safe site removal: child tables first, then sites."""
+        site = self.get_site(site_id)
+        if not site:
+            return False
+        # Order matters under PRAGMA foreign_keys=ON.
+        self.conn.execute("DELETE FROM variant_daily WHERE site_id=?", (site_id,))
+        self.conn.execute("DELETE FROM variant_events WHERE site_id=?", (site_id,))
+        self.conn.execute("DELETE FROM variant_latest WHERE site_id=?", (site_id,))
+        self.conn.execute("DELETE FROM variants WHERE site_id=?", (site_id,))
+        self.conn.execute("DELETE FROM products WHERE site_id=?", (site_id,))
+        self.conn.execute("DELETE FROM sites WHERE id=?", (site_id,))
+        return True
+
     def update_site_probe(
         self,
         site_id: str,

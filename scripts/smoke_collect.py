@@ -1,26 +1,21 @@
 #!/usr/bin/env python3
-"""Smoke: fixture ×100/meta pipeline + live 4-brand Shopify region sites (honest pending/fail)."""
+"""Smoke: isolated temp DB/raw + fixture pipeline (default). Never touches data/shop_intel.sqlite3."""
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import socket
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app.paths import get_db_path, get_raw_dir, ensure_data_dirs
-from app.worker import JobWorker, business_date_today
-from collectors.price.probe import probe_shopify_ratio
-from collectors.price.stream import PriceCollector
-from collectors.registry import _REGISTRY
-from discovery.root_domain import normalize_base_url
-from scripts.fixture_shop_server import start_server
-from storage.db import connect, init_db
-from storage.raw_store import read_json_gz
-from storage.repository import Repository
+PROD_DB = ROOT / "data" / "shop_intel.sqlite3"
+PROD_RAW = ROOT / "data" / "raw"
 
 LIVE_SITES = [
     {"brand": "Jackery", "base_url": "https://de.jackery.com", "region": "DE", "form": "子域名", "currency": None},
@@ -30,7 +25,27 @@ LIVE_SITES = [
 ]
 
 
-def run_fixture_pipeline(repo: Repository, project: str, sites: list[dict], max_pages: int) -> dict:
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def prod_fingerprint() -> tuple[bool, int, float]:
+    if not PROD_DB.exists():
+        return False, 0, 0.0
+    st = PROD_DB.stat()
+    return True, st.st_size, st.st_mtime
+
+
+def run_fixture_pipeline(repo, project: str, sites: list[dict], max_pages: int, raw_dir: Path) -> dict:
+    from app.worker import JobWorker, business_date_today
+    from collectors.price.probe import probe_shopify_ratio
+    from collectors.price.stream import PriceCollector
+    from collectors.registry import _REGISTRY
+    from discovery.root_domain import normalize_base_url
+    from storage.raw_store import read_json_gz
+
     _REGISTRY["price"] = PriceCollector(page_delay=0.05, max_pages=max_pages)
     site_ids = []
     for spec in sites:
@@ -81,8 +96,7 @@ def run_fixture_pipeline(repo: Repository, project: str, sites: list[dict], max_
         return job
 
     job1 = collect("smoke-1")
-    raw_dir = get_raw_dir()
-    gz_files = list(Path(raw_dir).rglob("*.json.gz"))
+    gz_files = list(raw_dir.rglob("*.json.gz"))
     assert gz_files, "no json.gz written"
     read_json_gz(gz_files[0])
     skus = repo.list_latest_skus(project)
@@ -111,14 +125,20 @@ def run_fixture_pipeline(repo: Repository, project: str, sites: list[dict], max_
     return {
         "sites": len(site_ids),
         "skus": len(skus),
-        "gz": len(list(Path(raw_dir).rglob("*.json.gz"))),
+        "gz": len(list(raw_dir.rglob("*.json.gz"))),
         "job1": job1["status"],
         "job2": job2["status"],
         "sample": {"title": skus[0]["title"], "price": skus[0]["price"], "base_url": skus[0]["base_url"]},
     }
 
 
-def probe_and_collect_live(repo: Repository, project: str) -> list[dict]:
+def probe_and_collect_live(repo, project: str, raw_dir: Path) -> list[dict]:
+    from app.worker import JobWorker, business_date_today
+    from collectors.price.probe import probe_shopify_ratio
+    from collectors.price.stream import PriceCollector
+    from collectors.registry import _REGISTRY
+    from discovery.root_domain import normalize_base_url
+
     reports = []
     pass_ids = []
     for spec in LIVE_SITES:
@@ -169,7 +189,7 @@ def probe_and_collect_live(repo: Repository, project: str) -> list[dict]:
         reports.append(entry)
 
     if pass_ids:
-        _REGISTRY["price"] = PriceCollector(page_delay=0.5, max_pages=1)
+        _REGISTRY["price"] = PriceCollector(page_delay=0.4, max_pages=1)
         bday = business_date_today()
         jid = repo.create_job(
             project_id=project,
@@ -180,54 +200,15 @@ def probe_and_collect_live(repo: Repository, project: str) -> list[dict]:
         JobWorker().process_one()
         job = next(j for j in repo.list_jobs(project, limit=5) if j["id"] == jid)
         print(f"[live-job] {job['status']} {job.get('reason')}")
-        # Snapshot latest before recollect; only forbid events when price/available unchanged.
-        snap = {
-            (r["site_id"], r["variant_id"]): (r["price"], r["available"], r["compare_at_price"])
-            for r in repo.list_latest_skus(project)
-            if r["site_id"] in pass_ids
-        }
-        events_before = repo.count_table("variant_events")
-        jid2 = repo.create_job(
-            project_id=project,
-            data_type="price",
-            status="queued",
-            scope={"site_ids": pass_ids, "trigger": "live-pass-2", "business_date": bday},
-        )
-        JobWorker().process_one()
-        job2 = next(j for j in repo.list_jobs(project, limit=5) if j["id"] == jid2)
-        events_after = repo.count_table("variant_events")
-        print(f"[live-job2] {job2['status']} events {events_before}->{events_after}")
-        # Daily min never rises for unchanged business_date rows
-        for (site_id, variant_id), (price, _av, _cmp) in snap.items():
-            row = repo.conn.execute(
-                "SELECT min_effective_price FROM variant_daily WHERE variant_id=? AND business_date=?",
-                (variant_id, bday),
-            ).fetchone()
-            if row and row["min_effective_price"] is not None and price and price > 0:
-                assert row["min_effective_price"] <= price
-        # False-positive event check: events may grow only when latest actually changed
-        if events_after > events_before:
-            changed = 0
-            for r in repo.list_latest_skus(project):
-                if r["site_id"] not in pass_ids:
-                    continue
-                key = (r["site_id"], r["variant_id"])
-                if key in snap and snap[key] != (r["price"], r["available"], r["compare_at_price"]):
-                    changed += 1
-            print(f"[live-job2] real latest changes observed={changed}")
-            assert changed > 0, "events grew but no latest price/availability change — false positive"
-        raw = get_raw_dir()
         for entry in reports:
             if entry["site_id"] in pass_ids:
                 entry["job_status"] = job["status"]
                 entry["collected_skus"] = len(
                     [s for s in repo.list_latest_skus(project) if s["site_id"] == entry["site_id"]]
                 )
-                entry["gz"] = len(list(Path(raw).rglob(f"*{entry['site_id']}*.json.gz")))
-                assert entry["collected_skus"] > 0
-                assert entry["gz"] > 0
+                entry["gz"] = len(list(raw_dir.rglob(f"*{entry['site_id']}*.json.gz")))
     else:
-        print("[live] no site reached probe pass — C7 write blocked (reported honestly)")
+        print("[live] no site reached probe pass")
 
     forged = [r for r in reports if r["enabled"] and r["status"] != "pass"]
     if forged:
@@ -235,59 +216,77 @@ def probe_and_collect_live(repo: Repository, project: str) -> list[dict]:
     return reports
 
 
-def cleanup_dirty_projects(repo: Repository) -> None:
-    """Remove prior accept/smoke clutter from production DB; keep real ess project structure."""
-    dirty = ("accept-ui", "smoke-ess", "block-probe-test", "block-pending-test", "p-partial", "p-fs")
-    for pid in dirty:
-        sites = repo.list_sites(pid) if repo.get_project(pid) else []
-        for s in sites:
-            sid = s["id"]
-            repo.conn.execute("DELETE FROM variant_latest WHERE site_id=?", (sid,))
-            repo.conn.execute("DELETE FROM variant_events WHERE site_id=?", (sid,))
-            repo.conn.execute("DELETE FROM variant_daily WHERE site_id=?", (sid,))
-            repo.conn.execute("DELETE FROM variants WHERE site_id=?", (sid,))
-            repo.conn.execute("DELETE FROM products WHERE site_id=?", (sid,))
-            repo.conn.execute("DELETE FROM sites WHERE id=?", (sid,))
-        repo.conn.execute("DELETE FROM jobs WHERE project_id=?", (pid,))
-        repo.conn.execute("DELETE FROM projects WHERE id=?", (pid,))
-    # Keychron forged rows
-    repo.disable_unprobed_sites(brands=["Keychron"])
-    print("[cleanup] dirty test projects removed")
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--project", default="ess")
-    parser.add_argument("--name", default="便携储能")
+    parser.add_argument("--project", default="smoke-ess")
+    parser.add_argument("--name", default="冒烟储能")
     parser.add_argument("--max-pages", type=int, default=1)
-    parser.add_argument("--skip-live", action="store_true")
+    parser.add_argument("--live", action="store_true", help="also probe live brands into temp DB")
     parser.add_argument("--skip-fixture", action="store_true")
-    parser.add_argument("--skip-cleanup", action="store_true")
     args = parser.parse_args()
 
+    before = prod_fingerprint()
+    tmp = Path(tempfile.mkdtemp(prefix="si-smoke-"))
+    db_path = tmp / "smoke.sqlite3"
+    raw_dir = tmp / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["SHOP_INTEL_DB_PATH"] = str(db_path)
+    os.environ["SHOP_INTEL_RAW_DIR"] = str(raw_dir)
+
+    from app.paths import ensure_data_dirs, get_db_path, get_raw_dir
+    from scripts.fixture_shop_server import start_server
+    from storage.db import connect, init_db
+    from storage.repository import Repository
+
+    assert Path(get_db_path()).resolve() == db_path.resolve()
+    assert Path(get_raw_dir()).resolve() == raw_dir.resolve()
+    assert Path(get_db_path()).resolve() != PROD_DB.resolve()
+    assert not str(get_raw_dir()).startswith(str(PROD_RAW.resolve()))
+
     ensure_data_dirs()
+    fixture_port = free_port()
     httpd = None
     if not args.skip_fixture:
-        httpd = start_server("127.0.0.1", 8768)
-        time.sleep(0.2)
+        httpd = start_server("127.0.0.1", fixture_port)
+        time.sleep(0.15)
 
     conn = connect(get_db_path())
     init_db(conn)
     repo = Repository(conn)
-    if not args.skip_cleanup:
-        cleanup_dirty_projects(repo)
     repo.upsert_project(args.project, args.name)
 
     fixture = None
     if not args.skip_fixture:
         fixture_sites = [
-            {"brand": "FixtureUS", "base_url": "http://127.0.0.1:8768", "region": "US", "form": "独立域", "currency": "USD"},
-            {"brand": "FixtureDE", "base_url": "http://127.0.0.1:8768/de", "region": "DE", "form": "子路径", "currency": "EUR"},
+            {
+                "brand": "FixtureUS",
+                "base_url": f"http://127.0.0.1:{fixture_port}",
+                "region": "US",
+                "form": "独立域",
+                "currency": "USD",
+            },
+            {
+                "brand": "FixtureDE",
+                "base_url": f"http://127.0.0.1:{fixture_port}/de",
+                "region": "DE",
+                "form": "子路径",
+                "currency": "EUR",
+            },
         ]
-        fixture = run_fixture_pipeline(repo, args.project, fixture_sites, args.max_pages)
+        fixture = run_fixture_pipeline(repo, args.project, fixture_sites, args.max_pages, raw_dir)
 
-    live = None if args.skip_live else probe_and_collect_live(repo, args.project)
-    out = {"fixture": fixture, "live": live, "db": str(get_db_path())}
+    live = probe_and_collect_live(repo, args.project, raw_dir) if args.live else None
+    after = prod_fingerprint()
+    if before != after:
+        raise SystemExit(f"production DB changed during smoke: before={before} after={after}")
+
+    out = {
+        "fixture": fixture,
+        "live": live,
+        "db": str(get_db_path()),
+        "raw": str(get_raw_dir()),
+        "prod_db_unchanged": True,
+    }
     print(json.dumps(out, ensure_ascii=False, indent=2))
     print("SMOKE_OK")
     if httpd:

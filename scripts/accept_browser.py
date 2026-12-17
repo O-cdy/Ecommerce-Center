@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated Playwright acceptance: temp DB/port, 4 viewports × 3 pages, pagination, Admin flow."""
+"""Isolated Playwright acceptance: temp DB/port, explicit waits only (no fixed sleep)."""
 from __future__ import annotations
 
 import argparse
@@ -41,7 +41,7 @@ def wait_health(base: str, timeout: float = 40.0) -> None:
                 if r.status == 200:
                     return
         except Exception:
-            time.sleep(0.3)
+            time.sleep(0.25)
     raise SystemExit(f"server not healthy at {base}")
 
 
@@ -58,7 +58,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        from playwright.sync_api import sync_playwright
+        from playwright.sync_api import expect, sync_playwright
     except ImportError as e:
         raise SystemExit("playwright not installed") from e
 
@@ -75,12 +75,10 @@ def main() -> int:
     env = os.environ.copy()
     env["SHOP_INTEL_DB_PATH"] = str(db_path)
     env["SHOP_INTEL_RAW_DIR"] = str(raw_dir)
-    # Ensure app.main binds to chosen port via CLI below
 
     from scripts.fixture_shop_server import start_server
 
     httpd = start_server("127.0.0.1", fixture_port)
-    time.sleep(0.2)
 
     proc = subprocess.Popen(
         [
@@ -107,6 +105,7 @@ def main() -> int:
             browser = p.chromium.launch(headless=True)
             context = browser.new_context()
             page = context.new_page()
+            page.set_default_timeout(20000)
 
             def on_page_error(err):
                 errors.append(f"pageerror: {err}")
@@ -120,7 +119,6 @@ def main() -> int:
             def on_response(resp):
                 try:
                     if resp.url.startswith(base) and resp.status >= 400:
-                        # favicon 404 ignored
                         if "favicon" in resp.url:
                             return
                         failed_responses.append(f"{resp.status} {resp.url}")
@@ -131,13 +129,12 @@ def main() -> int:
             page.on("console", on_console)
             page.on("response", on_response)
 
-            # Four viewports × three pages
             viewport_report = []
             for vp in VIEWPORTS:
                 page.set_viewport_size({"width": vp["width"], "height": vp["height"]})
                 for path in PAGES:
                     page.goto(base + path, wait_until="networkidle")
-                    page.wait_for_timeout(250)
+                    expect(page.locator("body")).to_be_visible()
                     metrics = page.evaluate(
                         """() => ({
                           scrollWidth: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
@@ -149,74 +146,88 @@ def main() -> int:
                         errors.append(f"{vp['name']} {path}: horizontal cut {metrics}")
                     viewport_report.append({"viewport": vp["name"], "path": path, "cut": cut, **metrics})
 
-            # Admin click-through on isolated server + fixture
             page.set_viewport_size({"width": 1440, "height": 900})
             page.goto(base + "/web/admin/", wait_until="networkidle")
             page.locator('button[data-tab="projects"]').click()
+            expect(page.locator("#new-id")).to_be_visible()
             page.fill("#new-id", args.project)
             page.fill("#new-name", "验收UI")
             page.click("#create-project")
-            page.wait_for_timeout(700)
+            expect(page.locator("#project-select")).to_have_value(args.project)
 
             page.locator('button[data-tab="sites"]').click()
-            page.wait_for_timeout(400)
+            expect(page.locator("#m-brand")).to_be_visible()
             page.fill("#m-brand", "FixtureUS")
             page.fill("#m-url", f"http://127.0.0.1:{fixture_port}")
             page.fill("#m-region", "US")
             page.fill("#m-currency", "USD")
             page.click("#manual-add")
-            page.wait_for_timeout(800)
             probe_btn = page.locator("button[data-probe]").first
-            probe_btn.wait_for(state="visible", timeout=10000)
+            expect(probe_btn).to_be_visible()
             probe_btn.click()
-            page.wait_for_selector(".pill.ok", timeout=20000)
-            page.locator('button[data-tab="jobs"]').click()
-            page.wait_for_timeout(400)
-            page.click("#run-price")
-            # Wait for job to finish (worker poll)
-            for _ in range(40):
-                page.wait_for_timeout(500)
-                page.reload(wait_until="networkidle")
-                text = page.inner_text("body")
-                if "成功" in text or "partial" in text:
-                    break
-            page.goto(base + "/web/board/", wait_until="networkidle")
-            page.select_option("#project-select", args.project)
-            page.wait_for_timeout(800)
+            expect(page.locator(".pill.ok").first).to_be_visible(timeout=30000)
 
-            # Pagination: fixture has 60 SKUs; default 50 → next page must change content
-            page.select_option("#page-size", "50")
-            page.wait_for_timeout(500)
-            first_page = page.inner_text("#sku-body, #sku-cards")
-            info = page.inner_text("#page-info")
-            if "共 60" not in info and "60" not in info:
-                # allow total from API
-                total_ok = page.evaluate(
-                    """async (pid) => {
-                      const r = await fetch('/api/projects/' + pid + '/skus?limit=50&offset=0');
-                      const j = await r.json();
-                      return j.total;
-                    }""",
-                    args.project,
+            page.locator('button[data-tab="jobs"]').click()
+            expect(page.locator("#run-price")).to_be_visible()
+            with page.expect_response(
+                lambda r: r.url.endswith("/api/jobs") and r.request.method == "POST" and r.status == 200
+            ):
+                page.click("#run-price")
+
+            import urllib.parse
+            import urllib.request
+
+            def _job_terminal() -> bool:
+                q = urllib.parse.urlencode({"project_id": args.project, "limit": 20})
+                with urllib.request.urlopen(base + "/api/jobs?" + q, timeout=5) as resp:
+                    jobs = json.loads(resp.read().decode("utf-8")).get("jobs") or []
+                return any(
+                    j.get("data_type") == "price" and j.get("status") in ("成功", "partial", "失败")
+                    for j in jobs
                 )
-                if total_ok < 51:
-                    errors.append(f"expected >50 skus for pagination, total={total_ok}")
+
+            # Condition-based API poll (same style as wait_health); not a UI fixed sleep.
+            job_deadline = time.time() + 90
+            while time.time() < job_deadline and not _job_terminal():
+                time.sleep(0.4)
+            if not _job_terminal():
+                errors.append("job did not reach terminal status")
+
+            page.goto(base + "/web/board/", wait_until="networkidle")
+            expect(page.locator("#project-select")).to_be_visible()
+            page.select_option("#project-select", args.project)
+            expect(page.locator("#page-info")).to_be_visible()
+
+            page.select_option("#page-size", "50")
+            expect(page.locator("#sku-body tr, .sku-card").first).to_be_visible()
+            expect(page.locator("#page-info")).to_contain_text("共")
+            first_page = page.inner_text("#sku-body, #sku-cards")
+            total_ok = page.evaluate(
+                """async (pid) => {
+                  const r = await fetch('/api/projects/' + pid + '/skus?limit=50&offset=0');
+                  const j = await r.json();
+                  return j.total;
+                }""",
+                args.project,
+            )
+            if total_ok < 51:
+                errors.append(f"expected >50 skus for pagination, total={total_ok}")
             page.click("#next-page")
-            page.wait_for_timeout(600)
+            expect(page.locator("#page-info")).to_contain_text("2/")
             second_page = page.inner_text("#sku-body, #sku-cards")
             if first_page == second_page:
                 errors.append("pagination did not change page content at 50/page")
             page.select_option("#page-size", "100")
-            page.wait_for_timeout(600)
-            info100 = page.inner_text("#page-info")
-            if "100" not in info100 and "1/" not in info100:
-                errors.append(f"page-size 100 switch not reflected: {info100}")
+            expect(page.locator("#page-size")).to_have_value("100")
+            expect(page.locator("#page-info")).to_contain_text("1/")
 
-            # 390 card visibility
+
             page.set_viewport_size({"width": 390, "height": 844})
             page.goto(base + "/web/board/", wait_until="networkidle")
+            expect(page.locator("#project-select")).to_be_visible()
             page.select_option("#project-select", args.project)
-            page.wait_for_timeout(500)
+            expect(page.locator(".sku-card .price").first).to_be_visible()
+            expect(page.locator(".sku-card .title").first).to_be_visible()
             card = page.evaluate(
                 """() => {
                   const el = document.querySelector('.sku-cards');
