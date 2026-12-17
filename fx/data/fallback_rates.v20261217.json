@@ -1,0 +1,25 @@
+{
+  "version": "fallback_rates.v20261217",
+  "base": "USD",
+  "as_of": "2026-12-17",
+  "source": "local",
+  "rates": {
+    "USD": 1,
+    "EUR": 0.92,
+    "GBP": 0.79,
+    "CAD": 1.39,
+    "AUD": 1.54,
+    "JPY": 154.2,
+    "CHF": 0.88,
+    "CNY": 7.24,
+    "HKD": 7.78,
+    "KRW": 1385.0,
+    "SEK": 10.85,
+    "NOK": 11.12,
+    "DKK": 6.86,
+    "PLN": 3.98,
+    "NZD": 1.68,
+    "MXN": 20.15,
+    "SGD": 1.34
+  }
+}
