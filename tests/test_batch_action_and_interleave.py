@@ -73,6 +73,8 @@ def test_batch_upsert_preserves_enabled_and_probe(tmp_path):
         base_url="https://ok.example.com",
         enabled=True,
         probe_status="pass",
+        region="US",
+        currency="USD",
     )
     conn.close()
     with TestClient(app) as client:
@@ -89,3 +91,31 @@ def test_batch_upsert_preserves_enabled_and_probe(tmp_path):
     conn.close()
     assert again["enabled"] in (1, True)
     assert again["probe_status"] == "pass"
+    assert again["region"] == "US"
+    assert again["currency"] == "USD"
+
+
+def test_classify_www_com_defaults_us():
+    from discovery.root_domain import classify_site_url
+
+    bl = classify_site_url("https://www.bluettipower.com")
+    assert bl is not None
+    assert bl.region == "US"
+    assert bl.currency == "USD"
+    jk = classify_site_url("https://www.jackery.com")
+    assert jk is not None
+    assert jk.region == "US"
+    assert jk.currency == "USD"
+    de = classify_site_url("https://de.jackery.com")
+    assert de is not None
+    assert de.region == "DE"
+    # www on ccTLD: strip www, region from TLD
+    eu = classify_site_url("https://www.bluettipower.eu")
+    assert eu is not None
+    assert eu.region == "EU"
+    uk = classify_site_url("https://www.bluettipower.co.uk")
+    assert uk is not None
+    assert uk.region == "UK"
+    jp = classify_site_url("https://www.bluetti.jp")
+    assert jp is not None
+    assert jp.region == "JP"

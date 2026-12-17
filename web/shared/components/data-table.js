@@ -1,5 +1,5 @@
 import { clear, el } from "../dom.js";
-import { formatDiscount, formatMoney } from "../format.js";
+import { formatDateTime, formatDiscount, formatMoney } from "../format.js";
 
 export function renderDataTable(root, { skus = [], display = "native", fxBase = "USD", onOpen } = {}) {
   clear(root);
@@ -35,7 +35,7 @@ export function renderDataTable(root, { skus = [], display = "native", fxBase = 
           el("td", { text: s.delta_native == null ? "—" : String(s.delta_native) }),
           el("td", { text: s.is_valid_promo ? formatDiscount(s.discount_rate) : "—" }),
           el("td", { text: s.available ? "是" : "否" }),
-          el("td", { text: (s.captured_at || "").slice(0, 19) }),
+          el("td", { text: formatDateTime(s.captured_at) }),
         ]
       );
       tbody.appendChild(tr);

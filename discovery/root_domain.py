@@ -113,6 +113,26 @@ def _region_from_host(host: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+_SKIP_SUB_TOKENS = frozenset({"www", "www2", "m", "shop", "store"})
+
+
+def _registrable_root(host: str) -> str:
+    """Best-effort registrable root for classify_site_url (no PSL)."""
+    h = host.lower().lstrip(".")
+    if h.startswith("www."):
+        h = h[4:]
+    for tld in sorted(CCTLD_REGION.keys(), key=len, reverse=True):
+        suffix = "." + tld
+        if h.endswith(suffix):
+            left = h[: -len(suffix)]
+            head = left.split(".")[-1] if left else ""
+            return f"{head}.{tld}" if head else tld
+    parts = h.split(".")
+    if len(parts) >= 2:
+        return ".".join(parts[-2:])
+    return h
+
+
 def _classify(root_host: str, url: str) -> SiteCandidate | None:
     try:
         base = normalize_base_url(url)
@@ -132,16 +152,43 @@ def _classify(root_host: str, url: str) -> SiteCandidate | None:
     elif host != root and host.endswith("." + root):
         sub = host[: -(len(root) + 1)]
         form = "子域名"
-        region, currency = _region_from_token(sub.split(".")[0])
+        token = sub.split(".")[0]
+        if token not in _SKIP_SUB_TOKENS:
+            region, currency = _region_from_token(token)
+        else:
+            # www.example.co.uk / www.brand.eu → ignore www, use ccTLD of registrable root
+            form = "独立域"
+            region, currency = _region_from_host(root)
     else:
         form = "独立域" if host != root else "根域"
         parts = host.split(".")
         if len(parts) > 2:
-            region, currency = _region_from_token(parts[0])
+            token = parts[0]
+            if token not in _SKIP_SUB_TOKENS:
+                region, currency = _region_from_token(token)
         if not region:
             region, currency = _region_from_host(host)
 
+    # Brand .com apex / www main store → US/USD (explicit product rule for US home shops).
+    if not region:
+        bare = host[4:] if host.startswith("www.") else host
+        if bare == root and (root.endswith(".com") or bare.endswith(".com")):
+            region, currency = "US", "USD"
+            if form in ("根域", "子域名") and host.startswith("www."):
+                form = "独立域"
+
     return SiteCandidate(url=base, form=form, region=region, currency=currency)
+
+
+def classify_site_url(url: str, *, root_domain: str | None = None) -> SiteCandidate | None:
+    """Public classify entry shared by discover, onboard, and backfill."""
+    try:
+        base = normalize_base_url(url)
+    except ValueError:
+        return None
+    host = urlparse(base).netloc.lower()
+    root = (root_domain or _registrable_root(host)).lower().lstrip(".")
+    return _classify(root, base)
 
 
 def discover_sites(

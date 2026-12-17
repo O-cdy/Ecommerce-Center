@@ -114,6 +114,8 @@ CREATE TABLE IF NOT EXISTS variant_daily (
 CREATE INDEX IF NOT EXISTS idx_daily_project_date ON variant_daily(project_id, business_date);
 CREATE INDEX IF NOT EXISTS idx_daily_variant_cur_date ON variant_daily(variant_id, currency, business_date);
 CREATE INDEX IF NOT EXISTS idx_latest_variant ON variant_latest(variant_id);
+CREATE INDEX IF NOT EXISTS idx_variants_project ON variants(project_id);
+CREATE INDEX IF NOT EXISTS idx_latest_project_captured ON variant_latest(project_id, captured_at DESC);
 
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,

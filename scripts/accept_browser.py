@@ -20,10 +20,12 @@ VIEWPORTS = [
     {"name": "1920x1080", "width": 1920, "height": 1080},
     {"name": "1440x900", "width": 1440, "height": 900},
     {"name": "1366x768", "width": 1366, "height": 768},
+    {"name": "768x1024", "width": 768, "height": 1024},
     {"name": "390x844", "width": 390, "height": 844},
 ]
 PAGES = ("/web/shell/", "/web/admin/", "/web/board/")
 PROD_DB = ROOT / "data" / "shop_intel.sqlite3"
+DT_RE = re.compile(r"^\d{2}-\d{2} \d{2}:\d{2}$")
 
 
 def free_port() -> int:
@@ -154,6 +156,40 @@ def main() -> int:
                         errors.append(f"{vp['name']} {path}: vertical page scroll {metrics}")
                     viewport_report.append({"viewport": vp["name"], "path": path, "cut": cut, **metrics})
 
+            # --- M1: narrow shell from `/` — iframe width + no horizontal overflow + rail toggle ---
+            for w, h, label in ((390, 844, "390"), (768, 1024, "768")):
+                page.set_viewport_size({"width": w, "height": h})
+                page.goto(base + "/", wait_until="networkidle")
+                expect(page.locator("#board-frame")).to_be_attached()
+                expect(page.locator("body.rail-collapsed")).to_be_attached()
+                shell_m = page.evaluate(
+                    """() => {
+                      const frame = document.getElementById('board-frame');
+                      let iframeW = 0;
+                      try {
+                        const doc = frame && frame.contentDocument;
+                        iframeW = doc ? doc.documentElement.clientWidth : 0;
+                      } catch (e) { iframeW = -1; }
+                      return {
+                        outer: window.innerWidth,
+                        iframeW,
+                        scrollWidth: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
+                        clientWidth: document.documentElement.clientWidth,
+                        collapsed: document.body.classList.contains('rail-collapsed'),
+                      };
+                    }"""
+                )
+                if shell_m["iframeW"] >= 0 and shell_m["iframeW"] < shell_m["outer"] - 64:
+                    errors.append(f"{label} shell iframe too narrow: {shell_m}")
+                if shell_m["scrollWidth"] > shell_m["clientWidth"] + 2:
+                    errors.append(f"{label} shell horizontal cut: {shell_m}")
+                if not shell_m["collapsed"]:
+                    errors.append(f"{label} shell should default rail-collapsed: {shell_m}")
+                page.locator("#rail-toggle").click()
+                expect(page.locator("body:not(.rail-collapsed)")).to_be_attached()
+                page.locator("#rail-toggle").click()
+                expect(page.locator("body.rail-collapsed")).to_be_attached()
+
             # --- Admin four tabs ---
             page.set_viewport_size({"width": 1440, "height": 900})
             page.goto(base + "/web/admin/", wait_until="networkidle")
@@ -222,6 +258,57 @@ def main() -> int:
                 time.sleep(0.4)
             if not _job_terminal():
                 errors.append("job did not reach terminal status")
+            page.locator('button[data-tab="jobs"]').click()
+            page.wait_for_function(
+                r"""() => [...document.querySelectorAll('table tbody tr td')]
+                  .some(td => /^\d{2}-\d{2} \d{2}:\d{2}$/.test((td.textContent || '').trim())
+                    || /T.*Z/.test((td.textContent || '').trim()))""",
+                timeout=10000,
+            )
+            job_times = page.evaluate(
+                """() => [...document.querySelectorAll('table tbody tr td')]
+                  .map(td => (td.textContent || '').trim())
+                  .filter(t => /^\\d{2}-\\d{2} \\d{2}:\\d{2}$/.test(t) || /T.*Z/.test(t) || /\\d{4}-\\d{2}-\\d{2}T/.test(t))"""
+            )
+            for t in job_times:
+                if not DT_RE.match(t):
+                    errors.append(f"admin job time not Shanghai MM-DD HH:mm: {t!r}")
+
+            # --- M3: shell host=shell single header + pager not covering last row (1440) ---
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.goto(base + f"/?project_id={args.project}", wait_until="networkidle")
+            frame = page.frame_locator("#board-frame")
+            expect(frame.locator("#page-info")).to_be_visible(timeout=20000)
+            shell_board = page.evaluate(
+                """() => {
+                  const frame = document.getElementById('board-frame');
+                  const doc = frame && frame.contentDocument;
+                  if (!doc) return { ok: false, reason: 'no iframe doc' };
+                  const body = doc.body;
+                  const brand = doc.querySelector('.board-brand');
+                  const brandDisp = brand ? getComputedStyle(brand).display : 'none';
+                  const host = body ? body.getAttribute('data-host') : null;
+                  const pager = doc.querySelector('#pager');
+                  const tableHost = doc.querySelector('.table-host') || doc.querySelector('#table-root');
+                  let pagerOk = true;
+                  if (pager && tableHost) {
+                    // Pager must sit below the table host box (not overlap the scrollport).
+                    // Do not compare against DOM last-row — it may be scrolled out of view.
+                    const pr = pager.getBoundingClientRect();
+                    const th = tableHost.getBoundingClientRect();
+                    pagerOk = pr.top >= th.bottom - 1;
+                  }
+                  return { ok: true, host, brandDisp, pagerOk };
+                }"""
+            )
+            if not shell_board.get("ok"):
+                errors.append(f"shell board iframe: {shell_board}")
+            elif shell_board.get("host") != "shell":
+                errors.append(f"shell board data-host expected shell: {shell_board}")
+            elif shell_board.get("brandDisp") not in ("none",):
+                errors.append(f"shell board brand should be hidden: {shell_board}")
+            elif not shell_board.get("pagerOk"):
+                errors.append(f"pager covers last table row: {shell_board}")
 
             # --- Board pagination / KPI / insight / drawer ---
             page.goto(base + f"/web/board/?project_id={args.project}", wait_until="networkidle")
@@ -298,6 +385,15 @@ def main() -> int:
 
             row = page.locator("#table-root tbody tr").first
             expect(row).to_be_visible()
+            # UTC+8 display: MM-DD HH:mm (not raw ISO / Z truncation)
+            table_times = page.evaluate(
+                """() => [...document.querySelectorAll('#table-root tbody tr td')]
+                  .map(td => (td.textContent || '').trim())
+                  .filter(t => /\\d{2}-\\d{2} \\d{2}:\\d{2}/.test(t) || /T.*Z/.test(t) || /\\d{4}-\\d{2}-\\d{2}T/.test(t))"""
+            )
+            for t in table_times:
+                if not DT_RE.match(t):
+                    errors.append(f"table time not Shanghai MM-DD HH:mm: {t!r}")
             row.click()
             expect(page.locator("#sku-drawer:not([hidden])")).to_be_visible()
             expect(page.locator("#drawer-prev")).to_be_visible()
@@ -305,6 +401,14 @@ def main() -> int:
             expect(page.locator("#drawer-pos")).to_contain_text("第")
             expect(page.locator("#sku-drawer .chart-host")).to_be_visible()
             page.wait_for_function("() => location.search.includes('variant_id=')")
+            drawer_times = page.evaluate(
+                """() => [...document.querySelectorAll('#sku-drawer li, #sku-drawer .muted, #sku-drawer time')]
+                  .map(el => (el.textContent || '').trim())
+                  .flatMap(t => (t.match(/\\d{2}-\\d{2} \\d{2}:\\d{2}|\\d{4}-\\d{2}-\\d{2}T[^\\s]+/g) || []))"""
+            )
+            for t in drawer_times:
+                if not DT_RE.match(t):
+                    errors.append(f"drawer time not Shanghai MM-DD HH:mm: {t!r}")
 
             # Cross-page: open last row of page 1 then next → page 2
             page.locator("#drawer-close").click()

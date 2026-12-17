@@ -7,7 +7,7 @@ from analytics.cache import invalidate
 from api.deps import get_repo
 from collectors.price.probe import probe_shopify_ratio
 from discovery.fetch import fetch_text
-from discovery.root_domain import discover_sites, normalize_base_url
+from discovery.root_domain import classify_site_url, discover_sites, normalize_base_url
 
 router = APIRouter(prefix="/api/projects/{project_id}/sites", tags=["sites"])
 
@@ -91,14 +91,15 @@ def batch_add(project_id: str, body: BatchIn):
     created = []
     for s in body.sites:
         base = normalize_base_url(s.base_url)
+        meta = classify_site_url(base)
         sid = repo.upsert_site(
             site_id=None,
             project_id=project_id,
             brand=body.brand or s.brand,
             base_url=base,
-            region=s.region,
-            form=s.form,
-            currency=s.currency,
+            region=s.region if s.region is not None else (meta.region if meta else None),
+            form=s.form or (meta.form if meta else "独立域"),
+            currency=s.currency if s.currency is not None else (meta.currency if meta else None),
             enabled=False,
         )
         created.append(repo.get_site(sid))

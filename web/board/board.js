@@ -19,7 +19,8 @@ let drawerOpen = false;
 let navSeq = 0;
 
 function applyHost() {
-  document.body.dataset.host = state.host || "app";
+  const h = state.host || "app";
+  document.body.dataset.host = ["app", "shell", "export"].includes(h) ? h : "app";
 }
 
 async function loadOverview(force = false) {

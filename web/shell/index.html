@@ -36,10 +36,37 @@
     import { apiFetch } from "/web/shared/api.js";
 
     const rail = document.getElementById("shell-rail");
+    const RAIL_KEY = "si_rail_collapsed";
+    const DESKTOP_MIN = 1100;
+
+    function isDesktop() {
+      return window.matchMedia(`(min-width: ${DESKTOP_MIN}px)`).matches;
+    }
+
+    function applyRail(collapsed, { persist = false } = {}) {
+      rail.classList.toggle("collapsed", collapsed);
+      document.body.classList.toggle("rail-collapsed", collapsed);
+      if (persist && isDesktop()) {
+        localStorage.setItem(RAIL_KEY, collapsed ? "1" : "0");
+      }
+    }
+
+    function syncRailToViewport() {
+      if (!isDesktop()) {
+        // Narrow / tablet: force collapsed by default (user can still expand via toggle).
+        applyRail(true, { persist: false });
+        return;
+      }
+      const saved = localStorage.getItem(RAIL_KEY);
+      applyRail(saved === "1", { persist: false });
+    }
+
     document.getElementById("rail-toggle").onclick = () => {
-      rail.classList.toggle("collapsed");
-      document.body.classList.toggle("rail-collapsed");
+      const next = !document.body.classList.contains("rail-collapsed");
+      applyRail(next, { persist: true });
     };
+    window.addEventListener("resize", () => syncRailToViewport());
+    syncRailToViewport();
 
     async function boot() {
       const h = await apiFetch("health", "/api/health");
@@ -63,9 +90,15 @@
         localStorage.setItem("si_project_id", id);
         document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
         const frame = document.getElementById("board-frame");
-        frame.src = id ? `/web/board/?project_id=${encodeURIComponent(id)}` : "about:blank";
-        document.getElementById("nav-board").href = id ? `/web/board/?project_id=${encodeURIComponent(id)}` : "/web/board/";
-        document.getElementById("nav-admin").href = id ? `/web/admin/?project_id=${encodeURIComponent(id)}` : "/web/admin/";
+        frame.src = id
+          ? `/web/board/?project_id=${encodeURIComponent(id)}&host=shell`
+          : "about:blank";
+        document.getElementById("nav-board").href = id
+          ? `/web/board/?project_id=${encodeURIComponent(id)}`
+          : "/web/board/";
+        document.getElementById("nav-admin").href = id
+          ? `/web/admin/?project_id=${encodeURIComponent(id)}`
+          : "/web/admin/";
         document.getElementById("open-export").href = id
           ? `/web/board/?project_id=${encodeURIComponent(id)}&host=export`
           : "/web/board/?host=export";

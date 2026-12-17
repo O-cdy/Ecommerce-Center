@@ -1,5 +1,6 @@
 import { apiFetch } from "../shared/api.js";
 import { clear, el } from "../shared/dom.js";
+import { formatDateTime } from "../shared/format.js";
 import { renderSitesWorkbench } from "./sites-workbench.js";
 
 const state = {
@@ -222,7 +223,7 @@ async function renderJobs(panel) {
   for (const j of data.jobs || []) {
     tb.appendChild(
       el("tr", {}, [
-        el("td", { text: (j.created_at || "").slice(0, 19) }),
+        el("td", { text: formatDateTime(j.created_at) }),
         el("td", { text: j.status }),
         el("td", { text: String(j.products_seen ?? "—") }),
         el("td", { text: String(j.variants_seen ?? "—") }),

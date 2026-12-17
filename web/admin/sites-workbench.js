@@ -52,16 +52,31 @@ export function renderSitesWorkbench(panel, { projectId, api, flash, onBusy } = 
     paint();
   }
 
+  function segCounts() {
+    const c = { all: st.sites.length, pass: 0, fail: 0, pending: 0, enabled: 0, disabled: 0 };
+    for (const s of st.sites) {
+      const ps = s.probe_status || "pending";
+      if (ps === "pass") c.pass += 1;
+      else if (ps === "fail") c.fail += 1;
+      else c.pending += 1;
+      if (s.enabled) c.enabled += 1;
+      else c.disabled += 1;
+    }
+    return c;
+  }
+
   function paint() {
     clear(root);
-    root.append(
+    const kids = [
       paintQuickBar(),
       st.discoverOpen ? paintDiscoverPanel() : el("div", { hidden: true }),
       paintSegFilters(),
       paintTable(),
-      paintStickyBar(),
-      st.drawer ? paintDrawer() : el("div", { hidden: true })
-    );
+      paintCards(),
+    ];
+    if (st.selected.size > 0) kids.push(paintStickyBar());
+    kids.push(st.drawer ? paintDrawer() : el("div", { hidden: true }));
+    root.append(...kids);
   }
 
   function paintQuickBar() {
@@ -218,6 +233,7 @@ export function renderSitesWorkbench(panel, { projectId, api, flash, onBusy } = 
   }
 
   function paintSegFilters() {
+    const counts = segCounts();
     const segs = [
       ["all", "全部"],
       ["pass", "pass"],
@@ -233,7 +249,7 @@ export function renderSitesWorkbench(panel, { projectId, api, flash, onBusy } = 
         el("button", {
           type: "button",
           className: "btn wide",
-          text: t,
+          text: `${t} (${counts[v] ?? 0})`,
           "aria-pressed": String(st.filter === v),
           onClick: () => {
             st.filter = v;
@@ -325,7 +341,78 @@ export function renderSitesWorkbench(panel, { projectId, api, flash, onBusy } = 
     if (!rows.length) {
       tb.appendChild(el("tr", {}, [el("td", { colSpan: "8", className: "muted", text: "无站点" })]));
     }
-    return el("div", { className: "sites-table-wrap table-wrap" }, [el("table", { className: "sites-dense-table" }, [thead, tb])]);
+    return el("div", { className: "sites-table-wrap table-wrap desktop-only" }, [
+      el("table", { className: "sites-dense-table" }, [thead, tb]),
+    ]);
+  }
+
+  function paintCards() {
+    const rows = filteredSites();
+    const list = el("div", { className: "sites-card-list" });
+    if (!rows.length) {
+      list.appendChild(el("div", { className: "muted", text: "无站点" }));
+      return list;
+    }
+    for (const s of rows) {
+      const ps = s.probe_status || "pending";
+      list.appendChild(
+        el("div", { className: "sites-card" }, [
+          el("label", { className: "sites-card-check" }, [
+            el("input", {
+              type: "checkbox",
+              checked: st.selected.has(s.id),
+              onChange: (e) => {
+                if (e.target.checked) st.selected.add(s.id);
+                else st.selected.delete(s.id);
+                paint();
+              },
+            }),
+            el("strong", { text: s.brand || "—" }),
+            el("span", { className: "pill" + (ps === "pass" ? " ok" : ps === "fail" ? " bad" : ""), text: ps }),
+          ]),
+          el("div", { className: "muted", text: s.base_url || "" }),
+          el("div", { className: "sites-card-meta" }, [
+            el("span", { text: `区域 ${s.region || "—"}` }),
+            el("span", { text: s.enabled ? "已启用" : "已停用" }),
+            el("span", { text: `变体 ${s.variant_count ?? 0}` }),
+          ]),
+          el("div", { className: "row-actions" }, [
+            el("button", {
+              type: "button",
+              className: "btn wide",
+              text: "探测",
+              onClick: async () => {
+                setBusy(true);
+                try {
+                  await api(`/api/projects/${projectId}/sites/${s.id}/probe`, { method: "POST" });
+                  flash("探测完成", false);
+                  await reload();
+                } finally {
+                  setBusy(false);
+                }
+              },
+            }),
+            el("button", {
+              type: "button",
+              className: "btn wide",
+              text: s.enabled ? "停用" : "启用",
+              onClick: async () => {
+                if (!s.enabled && ps !== "pass") {
+                  flash("仅 pass 可启用");
+                  return;
+                }
+                await api(`/api/projects/${projectId}/sites/${s.id}`, {
+                  method: "PATCH",
+                  body: JSON.stringify({ enabled: !s.enabled }),
+                });
+                await reload();
+              },
+            }),
+          ]),
+        ])
+      );
+    }
+    return list;
   }
 
   function paintStickyBar() {

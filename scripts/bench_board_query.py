@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Seed 20k variants in a temp DB and assert overview/skus P95 <= 250ms."""
+"""Seed multi-site 20k variants (2+ daily days) and assert all skus/overview paths P95 <= 250ms.
+
+Times BoardQueryService directly (not HTTP). For live HTTP see http_skus_bench.py.
+"""
 from __future__ import annotations
 
 import statistics
@@ -11,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from analytics.cache import invalidate
 from analytics.filters import QueryFilter
 from analytics.query import BoardQueryService
 from fx.providers.frankfurter import FrankfurterProvider
@@ -21,10 +25,26 @@ from storage.repository import Repository
 
 FIXTURE = ROOT / "tests" / "fixtures" / "fx" / "frankfurter_latest.json"
 N = 20_000
-ROUNDS = 20
+ROUNDS = 12
 P95_LIMIT_MS = 250.0
-NOW = "2026-12-16T12:00:00Z"
-CURRENCIES = ["USD", "EUR", "JPY", "GBP", "CLP", "BRL"]
+NOW = "2026-12-17T12:00:00Z"
+PRIOR = "2026-12-16T12:00:00Z"
+CURRENCIES = ["USD", "EUR", "JPY", "GBP", "CLP", "BRL", "KRW", "MXN", "NGN", "SAR"]
+BRANDS = ["Anker", "BLUETTI", "EcoFlow", "Jackery", "BrandE", "BrandF"]
+
+PATHS: list[tuple[str, QueryFilter]] = [
+    ("overview", QueryFilter(days=30, limit=50)),
+    ("skus:updated_at", QueryFilter(days=30, limit=50, sort="updated_at", order="desc")),
+    ("skus:price_desc", QueryFilter(days=30, limit=50, sort="price", order="desc")),
+    ("skus:price_asc", QueryFilter(days=30, limit=50, sort="price", order="asc")),
+    ("skus:discount", QueryFilter(days=30, limit=50, sort="discount", order="desc")),
+    ("skus:delta", QueryFilter(days=30, limit=50, sort="delta", order="desc")),
+    ("skus:kpi_down", QueryFilter(days=30, limit=50, kpi="down")),
+    ("skus:kpi_up", QueryFilter(days=30, limit=50, kpi="up")),
+    ("skus:kpi_promo", QueryFilter(days=30, limit=50, kpi="promo")),
+    ("skus:kpi_oos", QueryFilter(days=30, limit=50, kpi="oos")),
+    ("skus:kpi_new", QueryFilter(days=30, limit=50, kpi="new")),
+]
 
 
 def _pct(vals: list[float], p: float) -> float:
@@ -39,9 +59,8 @@ def seed(conn) -> None:
     repo = Repository(conn)
     repo.upsert_project("bench", "Bench 20k", base_currency="USD", fx_mode="system")
     FxService(repo, frankfurter=FrankfurterProvider(opener=lambda u, t: FIXTURE.read_bytes())).sync_daily("USD")
-    brands = ["Anker", "BLUETTI", "EcoFlow", "Jackery"]
     site_ids = []
-    for i, b in enumerate(brands):
+    for i, b in enumerate(BRANDS):
         sid = repo.upsert_site(
             site_id=None,
             project_id="bench",
@@ -54,15 +73,21 @@ def seed(conn) -> None:
         )
         site_ids.append(sid)
 
-    def apply_facts(indices: range, business_date: str, captured_at: str, price_fn) -> None:
+    def price_fn(i: int, day: str) -> int:
+        if i % 500 == 0:
+            return 999_999_999
+        if i % 317 == 0:
+            return 0
+        base = 1000 + (i % 9000) * 10
+        return base + (50 if day == "2026-12-16" else 0)
+
+    def apply_day(business_date: str, captured_at: str) -> None:
         batch_size = 250
-        idxs = list(indices)
-        for start in range(0, len(idxs), batch_size):
-            chunk = idxs[start : start + batch_size]
+        for start in range(0, N, batch_size):
             by_site: dict[str, list] = {}
-            for i in chunk:
+            for i in range(start, min(start + batch_size, N)):
                 cur = CURRENCIES[i % len(CURRENCIES)]
-                price = price_fn(i)
+                price = price_fn(i, business_date)
                 compare = price + 500 if i % 11 == 0 and price > 0 else None
                 sid = site_ids[i % len(site_ids)]
                 fact = VariantPriceFact(
@@ -71,7 +96,7 @@ def seed(conn) -> None:
                     variant_id=str(i),
                     sku=f"SKU-{i}",
                     source_url=f"https://bench.example.com/products/h-{i}",
-                    vendor=brands[i % len(brands)],
+                    vendor=BRANDS[i % len(BRANDS)],
                     product_type="",
                     tags=[],
                     featured_image=None,
@@ -92,37 +117,25 @@ def seed(conn) -> None:
                     batch=PageBatch(page=1, facts=flist),
                 )
 
-    # Prior day first (so latest is not overwritten), then current day.
-    apply_facts(range(min(200, N)), "2026-12-15", "2026-12-15T12:00:00Z", lambda i: 1200 + i)
-
-    def price_today(i: int) -> int:
-        if i % 500 == 0:
-            return 999_999_999
-        if i % 317 == 0:
-            return 0
-        return 1000 + (i % 9000) * 10
-
-    apply_facts(range(N), "2026-12-16", NOW, price_today)
+    # Prior day for ALL variants so delta paths are non-empty.
+    apply_day("2026-12-16", PRIOR)
+    apply_day("2026-12-17", NOW)
 
 
-def time_calls(svc: BoardQueryService, cold: bool) -> tuple[list[float], list[float]]:
-    ov_ms: list[float] = []
-    sk_ms: list[float] = []
-    flt = QueryFilter(days=30, limit=50, offset=0, sort="price", order="asc")
-    for i in range(ROUNDS):
+def time_path(svc: BoardQueryService, label: str, flt: QueryFilter, cold: bool) -> list[float]:
+    ms: list[float] = []
+    for _ in range(ROUNDS):
         if cold:
-            from analytics.cache import invalidate
-
             invalidate("bench")
         t0 = time.perf_counter()
-        ov = svc.overview("bench", flt)
-        ov_ms.append((time.perf_counter() - t0) * 1000)
-        t1 = time.perf_counter()
-        sk = svc.skus("bench", flt)
-        sk_ms.append((time.perf_counter() - t1) * 1000)
-        assert isinstance(ov.get("kpi"), dict)
-        assert isinstance(sk.get("total"), int)
-    return ov_ms, sk_ms
+        if label == "overview":
+            out = svc.overview("bench", flt)
+            assert isinstance(out.get("kpi"), dict)
+        else:
+            out = svc.skus("bench", flt)
+            assert isinstance(out.get("total"), int)
+        ms.append((time.perf_counter() - t0) * 1000)
+    return ms
 
 
 def main() -> int:
@@ -133,32 +146,21 @@ def main() -> int:
     init_db(conn)
     conn.execute("PRAGMA temp_store=MEMORY")
     conn.execute("PRAGMA cache_size=-64000")
-    print(f"seeding {N} variants...")
+    print(f"seeding {N} variants x 2 days...")
     t_seed = time.perf_counter()
     seed(conn)
     print(f"seed done in {(time.perf_counter() - t_seed):.1f}s")
     conn.execute("ANALYZE")
-    repo = Repository(conn)
-    svc = BoardQueryService(repo)
+    svc = BoardQueryService(Repository(conn))
 
-    print("cold run...")
-    ov_c, sk_c = time_calls(svc, cold=True)
-    print("warm run...")
-    ov_w, sk_w = time_calls(svc, cold=False)
-
-    def report(label: str, vals: list[float]) -> float:
-        p50 = statistics.median(vals)
-        p95 = _pct(vals, 95)
+    worst = 0.0
+    print("cold runs (cache invalidated each iter):")
+    for label, flt in PATHS:
+        vals = time_path(svc, label, flt, cold=True)
+        p50, p95 = statistics.median(vals), _pct(vals, 95)
         print(f"  {label}: p50={p50:.1f}ms p95={p95:.1f}ms max={max(vals):.1f}ms")
-        return p95
+        worst = max(worst, p95)
 
-    print("results:")
-    p95_ov_c = report("overview cold", ov_c)
-    p95_sk_c = report("skus cold", sk_c)
-    p95_ov_w = report("overview warm", ov_w)
-    p95_sk_w = report("skus warm", sk_w)
-
-    worst = max(p95_ov_c, p95_sk_c, p95_ov_w, p95_sk_w)
     conn.close()
     if worst > P95_LIMIT_MS:
         print(f"BENCH_FAIL p95={worst:.1f}ms > {P95_LIMIT_MS}")

@@ -156,13 +156,21 @@ class Repository:
         ).fetchone()
         if existing:
             sid = existing["id"]
-            # Idempotent URL upsert (site_id is None): preserve enabled/probe flags.
-            # Explicit patch (site_id provided) may change enabled.
+            prev = self.get_site(sid) or {}
+            # Idempotent URL upsert (site_id is None): preserve enabled and meta when omitted.
+            # Explicit patch (site_id provided) may change enabled/region/currency/form.
             if site_id is None:
-                prev = self.get_site(sid) or {}
                 enabled_flag = 1 if prev.get("enabled") else 0
+                region_v = region if region is not None else prev.get("region")
+                currency_v = currency if currency is not None else prev.get("currency")
+                form_v = form if form is not None else (prev.get("form") or "独立域")
+                brand_v = brand if brand else (prev.get("brand") or brand)
             else:
                 enabled_flag = 1 if enabled else 0
+                region_v = region
+                currency_v = currency
+                form_v = form
+                brand_v = brand
             self.conn.execute(
                 """
                 UPDATE sites SET brand=?, region=?, form=?, currency=?, enabled=?,
@@ -176,10 +184,10 @@ class Repository:
                 WHERE id=?
                 """,
                 (
-                    brand,
-                    region,
-                    form,
-                    currency,
+                    brand_v,
+                    region_v,
+                    form_v,
+                    currency_v,
                     enabled_flag,
                     None if is_shopify is None else (1 if is_shopify else 0),
                     collect_mode,

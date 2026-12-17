@@ -1,5 +1,17 @@
 # 开发变更
 
+## 2026-12-17T14:50:00Z
+
+49 站后收口（M1–M5）：窄屏 Shell 默认 `rail-collapsed`；`/skus` 单次物化 + 60 日窗口 prev（天数少于 2 则短路）+ 索引，`bench_board_query` 全路径 P95≤250；`host=shell` 单 header / 筛一行 / 分页贴底 / `formatDateTime` 上海时区；Admin 分段计数与窄屏卡片；`upsert_site` 幂等保留 region/currency，`classify_site_url` www→US 及 www+ccTLD；`backfill_site_meta` 正式库 49 region / currency 回填且不清空。验收：pytest 60；smoke + accept×2 `PROD_DB_UNCHANGED`；HTTP 清洁跑 P95_max≈242ms；`next_run=2026-12-18T06:00+08`；变体 20332 / excluded 296 不变。截图与 HTTP 表见 `data/accept-artifacts/`（gitignore）。
+
+### 测试清单
+- [x] `pytest` 全绿（60）
+- [x] `python scripts/bench_board_query.py` BENCH_OK
+- [x] `python scripts/smoke_collect.py` SMOKE_OK
+- [x] `python scripts/accept_browser.py` ×2 ACCEPT_BROWSER_OK
+- [x] `python scripts/http_skus_bench.py` 清洁跑 ≤250（负载下可能抖动）
+- [x] 正式库 region 全非空；re-batch 不清空；scheduler next_run 未改
+
 ## 2026-12-17T13:55:00Z
 
 Admin 49 站纳管收口（M1–M5）：discovery hreflang/ccTLD；FX `resolve_for_project` 逐币种 `manual→frankfurter→local`；`batch-action` + `probe` job + Round-Robin + `progress_json`；Admin 48px 快捷栏 + 高密度表 + 抽屉入站；Board `<optgroup>` 级联 + `project_id` 互跳；analytics `WITH fx(rate_to_base, rate_to_usd)` + 20k bench P95≤250ms；`onboard_ess_sites.py` 默认只探非 pass。验收：pytest 58；smoke + accept×2 `PROD_DB_UNCHANGED`；正式 ess **49 pass/enabled · 20332 变体**；overview≈96ms / skus≈231ms；scheduler `next_run=2026-12-18T06:00+08:00`。upsert 幂等保留既有 enabled/probe。

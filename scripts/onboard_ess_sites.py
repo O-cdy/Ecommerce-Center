@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from discovery.root_domain import normalize_base_url
+from discovery.root_domain import classify_site_url, normalize_base_url
 
 ESS_SITES: list[tuple[str, str]] = [
     # BLUETTI 17
@@ -173,7 +173,19 @@ def main() -> int:
     for brand, url in planned:
         by_brand[brand].append(url)
     for brand, urls in by_brand.items():
-        sites = [{"brand": brand, "base_url": u, "enabled": False} for u in urls]
+        sites = []
+        for u in urls:
+            meta = classify_site_url(u)
+            sites.append(
+                {
+                    "brand": brand,
+                    "base_url": u,
+                    "enabled": False,
+                    "region": meta.region if meta else None,
+                    "currency": meta.currency if meta else None,
+                    "form": meta.form if meta else "独立域",
+                }
+            )
         api(base, "POST", f"/api/projects/{pid}/sites/batch", {"brand": brand, "sites": sites})
         print(f"batch upsert {brand}: {len(urls)}")
 

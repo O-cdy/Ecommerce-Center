@@ -1,5 +1,5 @@
 import { clear, el } from "../dom.js";
-import { formatMoney } from "../format.js";
+import { formatDateTime, formatMoney } from "../format.js";
 import { renderPriceChart } from "./price-chart.js";
 
 export function renderSkuDrawer(
@@ -98,7 +98,7 @@ export function renderSkuDrawer(
     events.appendChild(
       el("div", {
         className: "muted",
-        text: `${(e.captured_at || "").slice(0, 19)} ${e.event_type} ${e.detail || ""}`,
+        text: `${formatDateTime(e.captured_at)} ${e.event_type} ${e.detail || ""}`,
       })
     );
   }
