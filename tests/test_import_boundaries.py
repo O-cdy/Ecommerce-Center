@@ -43,20 +43,22 @@ def test_analytics_forbids_http_and_direct_sqlite_connect():
 
 
 def test_board_js_forbids_shell_admin_paths():
-    """Board must not embed shell/admin modules; hop link with project_id is allowed."""
+    """Board must not embed shell/admin modules; hop links with project_id are allowed."""
     board = ROOT / "web" / "board"
     if not board.exists():
         return
     bad = []
     for p in board.rglob("*.js"):
         text = p.read_text(encoding="utf-8")
-        if re.search(r"/web/shell/|\.\./shell|\.\./admin", text):
+        # Forbid relative module imports into shell/admin
+        if re.search(r"\.\./shell|\.\./admin|from\s+['\"].*admin/", text):
             bad.append(str(p.relative_to(ROOT)))
             continue
-        # Strip allowed Board↔Admin hop URLs, then flag any remaining /web/admin/
-        stripped = re.sub(r"""['"`]/web/admin/\?project_id=.*?['"`]""", "", text)
+        # Strip allowed Board↔Shell/Admin hop URLs (scheme B: admin via shell?view=admin)
+        stripped = re.sub(r"""['"`]/web/shell/\?[^'"`]*['"`]""", "", text)
+        stripped = re.sub(r"""['"`]/web/admin/\?[^'"`]*['"`]""", "", stripped)
         stripped = re.sub(r"""['"`]/web/admin/['"`]""", "", stripped)
-        if "/web/admin/" in stripped:
+        if re.search(r"/web/shell/|/web/admin/", stripped):
             bad.append(str(p.relative_to(ROOT)))
     assert bad == [], bad
 

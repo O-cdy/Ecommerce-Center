@@ -4,35 +4,24 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>管理后台 · shop-intel</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("platform-theme") || localStorage.getItem("news-board-theme") || "system";
+        document.documentElement.dataset.theme = t;
+      } catch (e) {
+        document.documentElement.dataset.theme = "system";
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/web/vendor/oh/tokens.css" />
+  <link rel="stylesheet" href="/web/vendor/oh/topbar.css" />
   <link rel="stylesheet" href="/web/shared/tokens.css" />
   <link rel="stylesheet" href="/web/shared/chrome.css" />
 </head>
-<body>
-  <header class="topbar admin-topbar">
-    <div class="brand-block">
-      <a class="icon-btn" id="hop-board" href="/web/board/" title="返回看板">←</a>
-      <strong class="brand-title">管理后台</strong>
-      <span class="brand-sub" id="project-label">—</span>
-    </div>
-    <div class="chrome-seg">
-      <label>操作项目
-        <select id="project-select"></select>
-      </label>
-    </div>
-    <div class="topbar-actions">
-      <span class="pill admin-env-pill">无登录 · 本机</span>
-    </div>
-  </header>
-  <main class="pane">
-    <div id="flash" class="flash" hidden></div>
-    <div class="tabs">
-      <button type="button" class="btn wide" data-tab="projects" aria-pressed="true">项目</button>
-      <button type="button" class="btn wide" data-tab="sites" aria-pressed="false">品牌站点</button>
-      <button type="button" class="btn wide" data-tab="fx" aria-pressed="false">汇率</button>
-      <button type="button" class="btn wide" data-tab="jobs" aria-pressed="false">采集任务</button>
-    </div>
-    <div id="panel"></div>
-  </main>
+<body data-page="admin">
+  <div id="oh-topbar-root"></div>
+  <div id="view-root" class="si-view-root"></div>
   <script type="module" src="/web/admin/admin.js"></script>
 </body>
 </html>

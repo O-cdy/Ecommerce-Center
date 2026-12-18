@@ -1,75 +1,114 @@
 import { clear, el } from "../dom.js";
 
-function summarize(events) {
-  const counts = {};
-  for (const e of events || []) {
-    const t = e.event_type || "变更";
-    counts[t] = (counts[t] || 0) + 1;
-  }
-  const parts = Object.entries(counts)
-    .sort((a, b) => b[1] - a[1])
-    .map(([t, n]) => `${t} ${n}`);
-  return parts.length ? parts.join(" · ") : "窗口内暂无事件";
-}
-
 function weight(e) {
   if (e.event_type === "降价") return 3;
   if (e.event_type === "涨价") return 2;
   return 1;
 }
 
+function ensurePopover() {
+  let pop = document.getElementById("insight-popover");
+  if (pop) return pop;
+  pop = el("div", {
+    id: "insight-popover",
+    className: "insight-popover",
+    role: "dialog",
+    "aria-label": "异动",
+    hidden: true,
+  });
+  document.body.appendChild(pop);
+  return pop;
+}
+
+function closePopover() {
+  const pop = document.getElementById("insight-popover");
+  if (pop) pop.hidden = true;
+  document.getElementById("insight-trigger")?.setAttribute("aria-expanded", "false");
+}
+
+/**
+ * Insight as a compact trigger + fixed body popover (not clipped by overflow:hidden panes).
+ */
 export function renderInsightStrip(
   root,
-  { insight = {}, collapsed = true, title = "Insight", onToggle, onOpenVariant } = {}
+  { insight = {}, open = false, title = "异动", onToggle, onOpenVariant } = {}
 ) {
   clear(root);
   const events = insight.events || [];
-  const top = [...events].sort((a, b) => weight(b) - weight(a)).slice(0, 2);
-  const summaryBits = [summarize(events)];
-  for (const e of top) {
-    const bit = `${e.event_type || ""} ${e.brand || ""}`.trim();
-    if (bit) summaryBits.push(bit);
-  }
+  const total = events.length;
+  const show = [...events].sort((a, b) => weight(b) - weight(a)).slice(0, 8);
 
-  const head = el("div", { className: "insight-head insight-summary" }, [
-    el("div", { className: "insight-summary-text" }, [
-      el("strong", { text: title }),
-      el("span", { className: "muted insight-summary-line", text: " · " + summaryBits.slice(0, 3).join(" · ") }),
-    ]),
+  const trigger = el("button", {
+    type: "button",
+    className: "insight-trigger" + (total ? "" : " is-empty"),
+    id: "insight-trigger",
+    "aria-expanded": String(Boolean(open)),
+    "aria-haspopup": "dialog",
+    disabled: false,
+    text: total ? `${total} 条异动` : "0 条异动",
+    title: total ? `窗口内异动 ${total} 条` : "暂无异动",
+    onClick: () => onToggle && onToggle(!open),
+  });
+  root.appendChild(trigger);
+
+  const pop = ensurePopover();
+  pop.hidden = !open;
+  clear(pop);
+
+  const head = el("div", { className: "insight-pop-head" }, [
+    el("strong", { text: title }),
     el("button", {
       type: "button",
-      className: "btn wide",
-      text: collapsed ? "展开" : "收起",
-      onClick: () => onToggle && onToggle(!collapsed),
+      className: "icon-btn",
+      id: "insight-close",
+      "aria-label": "关闭",
+      text: "×",
+      onClick: () => onToggle && onToggle(false),
     }),
   ]);
-  root.appendChild(head);
-  if (collapsed) return;
+  pop.appendChild(head);
 
-  const body = el("div", { className: "insight-body" });
-  if (!events.length) {
-    body.appendChild(el("div", { className: "muted", text: "窗口内暂无事件" }));
+  if (!total) {
+    pop.appendChild(el("div", { className: "muted insight-empty", text: "暂无异动" }));
   } else {
     const list = el("ul", { className: "insight-list" });
-    for (const e of events.slice(0, 8)) {
-      const li = el("li", { className: "insight-li" }, [
-        el("span", { className: "insight-bullet", text: "•", "aria-hidden": "true" }),
-        el("button", {
-          type: "button",
-          className: "linkish",
-          text: `${e.event_type || ""} · ${e.brand || ""} · ${e.title || e.variant_id || ""}`,
-          onClick: () => e.variant_id && onOpenVariant && onOpenVariant(e.variant_id),
-        }),
-      ]);
-      list.appendChild(li);
+    for (const e of show) {
+      list.appendChild(
+        el("li", { className: "insight-li" }, [
+          el("button", {
+            type: "button",
+            className: "linkish",
+            text: `${e.event_type || ""} · ${e.brand || ""} · ${e.title || e.variant_id || ""}`,
+            onClick: () => {
+              if (e.variant_id && onOpenVariant) onOpenVariant(e.variant_id);
+              closePopover();
+              onToggle && onToggle(false);
+            },
+          }),
+        ])
+      );
     }
-    body.appendChild(list);
-  }
-  const drops = insight.brand_drops || [];
-  if (drops.length) {
-    body.appendChild(
-      el("div", { className: "muted", text: "品牌降价: " + drops.map((d) => `${d.brand}×${d.count}`).join(" · ") })
+    pop.appendChild(list);
+    pop.appendChild(
+      el("div", {
+        className: "muted insight-foot",
+        text: `展示前 ${show.length} 条 / 共 ${total} 条`,
+      })
     );
   }
-  root.appendChild(body);
+
+  // One-shot outside / ESC handlers while open
+  if (open) {
+    const onDoc = (ev) => {
+      if (pop.contains(ev.target) || trigger.contains(ev.target)) return;
+      onToggle && onToggle(false);
+    };
+    const onKey = (ev) => {
+      if (ev.key === "Escape") onToggle && onToggle(false);
+    };
+    setTimeout(() => {
+      document.addEventListener("click", onDoc, { once: true });
+      document.addEventListener("keydown", onKey, { once: true });
+    }, 0);
+  }
 }

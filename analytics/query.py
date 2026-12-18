@@ -6,7 +6,7 @@ from typing import Any
 
 from analytics.cache import cache_get, cache_set
 from analytics.cross_site import find_cross_site
-from analytics.filters import QueryFilter
+from analytics.filters import QueryFilter, region_group_label
 from analytics.policy import PricingPolicy
 from fx.convert import rate_to_base
 from fx.service import FxService
@@ -24,7 +24,11 @@ class BoardQueryService:
         f = flt.normalized()
         # Disjunctive: overview ignores kpi
         f.kpi = None
-        cache_key = f"{project_id}|ov|{f.days}|{','.join(f.brands or [])}|{','.join(f.site_ids or [])}|{f.q}|{f.promo}|{f.available}|{f.ever_available}|{f.price_min_base}|{f.price_max_base}"
+        cache_key = (
+            f"{project_id}|ov|{f.days}|{','.join(f.brands or [])}|{','.join(f.site_ids or [])}|"
+            f"{','.join(f.regions or [])}|{f.q}|{f.promo}|{f.available}|{f.ever_available}|"
+            f"{f.price_min_base}|{f.price_max_base}"
+        )
         hit = cache_get(cache_key)
         if hit is not None:
             return hit
@@ -97,10 +101,11 @@ class BoardQueryService:
             "max_price_base": round(float(agg["max_price_base"] or 0), 2),
         }
         insight = self._insight(project_id, f, snap)
+        regions_facet = self._region_facets(project_id, f, snap)
         out = {
             "kpi": kpi,
             "insight": insight,
-            "facets": {"brands": brand_counts, "sites": sites_facet},
+            "facets": {"brands": brand_counts, "sites": sites_facet, "regions": regions_facet},
             "fx_meta": self._fx_meta(snap),
             "excluded_anomaly_count": int(agg["excluded"] or 0),
         }
@@ -198,6 +203,10 @@ class BoardQueryService:
             ph = ",".join("?" * len(f.brands))
             base_where += f" AND s.brand IN ({ph})"
             base_args.extend(f.brands)
+        if f.regions:
+            ph = ",".join("?" * len(f.regions))
+            base_where += f" AND UPPER(IFNULL(s.region,'')) IN ({ph})"
+            base_args.extend([r.upper() for r in f.regions])
         join_products = ""
         if f.q:
             join_products = "JOIN products p ON p.id = v.product_id"
@@ -327,7 +336,8 @@ class BoardQueryService:
             SELECT v.id AS variant_id, v.sku, v.first_seen_at, v.ever_available, v.option_values,
                    p.handle, p.title, p.featured_image, p.source_url, p.vendor,
                    s.id AS site_id, s.brand, s.region, s.base_url, s.currency AS site_currency,
-                   l.price, l.compare_at_price, l.available, l.currency, l.captured_at, l.raw_payload_path
+                   l.price, l.compare_at_price, l.available, l.currency, l.captured_at, l.raw_payload_path,
+                   l.prev_price, l.delta_native
             FROM variants v
             JOIN products p ON p.id = v.product_id
             JOIN sites s ON s.id = v.site_id
@@ -339,6 +349,11 @@ class BoardQueryService:
         if not base_row:
             return None
         enriched = self._enrich_row(dict(base_row), snap, days=f.days)
+        # Prefer write-time prev_price on latest; keep enrich delta if missing.
+        if base_row["prev_price"] is not None:
+            enriched["prev_price"] = base_row["prev_price"]
+        if base_row["delta_native"] is not None and enriched.get("delta_native") is None:
+            enriched["delta_native"] = base_row["delta_native"]
         window = f.window
         daily_sql = """
             SELECT business_date, min_effective_price, compare_at_price, currency, available_any
@@ -445,6 +460,10 @@ class BoardQueryService:
             ph = ",".join("?" * len(f.brands))
             base_where += f" AND s.brand IN ({ph})"
             base_args.extend(f.brands)
+        if f.regions:
+            ph = ",".join("?" * len(f.regions))
+            base_where += f" AND UPPER(IFNULL(s.region,'')) IN ({ph})"
+            base_args.extend([r.upper() for r in f.regions])
         if f.q:
             base_where += " AND (p.title LIKE ? OR p.handle LIKE ? OR IFNULL(v.sku,'') LIKE ?)"
             qlike = f"%{f.q}%"
@@ -770,6 +789,31 @@ class BoardQueryService:
             "is_valid_promo": bool(r.get("is_valid_promo")),
             "fx_missing": bool(r.get("fx_missing")),
         }
+
+    def _region_facets(self, project_id: str, f: QueryFilter, snap: FxSnapshot) -> list[dict[str, Any]]:
+        """Region facet counts ignore the selected region so users can switch areas."""
+        f2 = f.normalized()
+        f2.regions = []
+        cte_sql, cte_args, where_sql, where_args = self._narrow_sku_cte(
+            project_id, f2, snap, apply_kpi=False
+        )
+        self.repo.conn.execute("DROP TABLE IF EXISTS _ov_regions")
+        cte_body = cte_sql.strip()
+        self.repo.conn.execute(
+            f"CREATE TEMP TABLE _ov_regions AS {cte_body} "
+            f"SELECT region, COUNT(*) AS cnt FROM narrow WHERE 1=1 {where_sql} GROUP BY region",
+            [*cte_args, *where_args],
+        )
+        groups: dict[str, dict[str, Any]] = {}
+        for r in self.repo.conn.execute("SELECT region, cnt FROM _ov_regions").fetchall():
+            code = (r["region"] or "").strip()
+            label = region_group_label(code)
+            bucket = groups.setdefault(label, {"group": label, "count": 0, "regions": []})
+            bucket["count"] += int(r["cnt"] or 0)
+            if code:
+                bucket["regions"].append({"value": code, "count": int(r["cnt"] or 0)})
+        order = ["北美", "欧洲", "亚太", "拉美与中东非", "其他"]
+        return [groups[k] for k in order if k in groups]
 
     def _count_kpi_new(self, project_id: str, cutoff: str) -> int:
         """Scheme C new count over current _ov_enriched filter set (variants aggregate only)."""

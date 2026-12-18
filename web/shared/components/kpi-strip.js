@@ -2,16 +2,16 @@ import { clear, el } from "../dom.js";
 import { formatMoney } from "../format.js";
 
 const CARDS = [
-  { key: "down", label: "降价" },
-  { key: "up", label: "涨价" },
-  { key: "promo", label: "促销" },
-  { key: "oos", label: "缺货" },
-  { key: "new", label: "新品" },
+  { key: "down", label: "降价", tone: "down" },
+  { key: "up", label: "涨价", tone: "up" },
+  { key: "promo", label: "促销", tone: "promo" },
+  { key: "oos", label: "缺货", tone: "oos" },
+  { key: "new", label: "新品", tone: "new" },
 ];
 
 export function renderKpiStrip(root, { kpi = {}, active = "", onSelect, fxBase = "USD", excluded = 0 } = {}) {
   clear(root);
-  const strip = el("div", { className: "kpi-strip", role: "list" });
+  const strip = el("div", { className: "kpi-strip", role: "list", id: "kpi-strip-row" });
   for (const c of CARDS) {
     const pressed = active === c.key;
     strip.appendChild(
@@ -19,12 +19,16 @@ export function renderKpiStrip(root, { kpi = {}, active = "", onSelect, fxBase =
         "button",
         {
           type: "button",
-          className: "kpi-card" + (pressed ? " active" : ""),
+          className: `kpi-card kpi-${c.tone}` + (pressed ? " active" : ""),
           role: "listitem",
+          "data-kpi": c.key,
           "aria-pressed": pressed,
           onClick: () => onSelect && onSelect(pressed ? "" : c.key),
         },
-        [el("div", { className: "kpi-label", text: c.label }), el("div", { className: "kpi-value", text: String(kpi[c.key] ?? 0) })]
+        [
+          el("div", { className: "kpi-label", text: c.label }),
+          el("div", { className: "kpi-value", text: String(kpi[c.key] ?? 0) }),
+        ]
       )
     );
   }

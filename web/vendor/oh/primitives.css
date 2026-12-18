@@ -1,0 +1,92 @@
+/* Lightweight shared primitives for product chrome / admin */
+
+.oh-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.oh-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--chip);
+}
+
+.oh-pill.ok { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
+.oh-pill.warn { color: var(--warn); background: var(--warn-bg); border-color: transparent; }
+.oh-pill.bad { color: var(--bad); background: var(--bad-bg); border-color: transparent; }
+
+.oh-table-wrap {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  overflow: auto;
+}
+
+.oh-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.oh-table-wrap th,
+.oh-table-wrap td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  color: var(--ink);
+}
+
+.oh-table-wrap th {
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--bg);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.oh-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.oh-field input,
+.oh-field select,
+.oh-field textarea {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input);
+  color: var(--ink);
+  font: inherit;
+  padding: 6px 8px;
+}
+
+.oh-btn {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.oh-btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #fff;
+}
+
+html[data-theme="dark"] .oh-btn.primary { color: #0f141b; }

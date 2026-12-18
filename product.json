@@ -1,7 +1,7 @@
 {
   "id": "shop-intel",
   "name": "shop-intel",
-  "icon": "news",
+  "icon": "shop-intel",
   "enabled": true,
   "entry": "index.html",
   "version": "2026-12-17"

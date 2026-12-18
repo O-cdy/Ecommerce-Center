@@ -10,12 +10,21 @@ ALLOWED_LIMIT = frozenset({50, 100, 200})
 ALLOWED_WINDOW = frozenset({"7", "30", "90", "all"})
 ALLOWED_DISPLAY = frozenset({"native", "base"})
 
+# Light region groups for facets (unmapped → 其他).
+REGION_GROUPS: dict[str, list[str]] = {
+    "北美": ["US", "CA", "MX"],
+    "欧洲": ["EU", "GB", "UK", "DE", "FR", "IT", "ES", "NL", "PL", "SE", "CH"],
+    "亚太": ["JP", "KR", "CN", "TW", "HK", "SG", "AU", "NZ", "IN", "TH", "MY", "ID", "PH", "VN"],
+    "拉美与中东非": ["BR", "CL", "AR", "CO", "PE", "AE", "SA", "ZA", "EG", "TR", "IL", "NG"],
+}
+
 
 @dataclass
 class QueryFilter:
     days: int | None = 7
     brands: list[str] = field(default_factory=list)
     site_ids: list[str] = field(default_factory=list)
+    regions: list[str] = field(default_factory=list)
     price_min_base: float | None = None
     price_max_base: float | None = None
     q: str | None = None
@@ -45,6 +54,7 @@ class QueryFilter:
             days=days,
             brands=[b for b in (self.brands or []) if b],
             site_ids=[s for s in (self.site_ids or []) if s],
+            regions=[r for r in (self.regions or []) if r],
             price_min_base=self.price_min_base,
             price_max_base=self.price_max_base,
             q=(self.q or "").strip() or None,
@@ -59,3 +69,13 @@ class QueryFilter:
             display_mode=display,
             window=window,
         )
+
+
+def region_group_label(region: str) -> str:
+    r = (region or "").strip().upper()
+    if not r:
+        return "其他"
+    for label, members in REGION_GROUPS.items():
+        if r in {m.upper() for m in members}:
+            return label
+    return "其他"

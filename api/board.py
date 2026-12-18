@@ -21,6 +21,7 @@ def _base_filter(
     days: int | None,
     brand: str | None,
     site_id: str | None,
+    region: str | None = None,
     q: str | None,
     promo: str | None,
     available: str | None,
@@ -37,10 +38,12 @@ def _base_filter(
 ) -> QueryFilter:
     brands = [b.strip() for b in (brand or "").split(",") if b.strip()]
     sites = [s.strip() for s in (site_id or "").split(",") if s.strip()]
+    regions = [r.strip() for r in (region or "").split(",") if r.strip()]
     return QueryFilter(
         days=days,
         brands=brands,
         site_ids=sites,
+        regions=regions,
         price_min_base=price_min,
         price_max_base=price_max,
         q=q,
@@ -63,6 +66,7 @@ def overview(
     days: int | None = 7,
     brand: str | None = None,
     site_id: str | None = None,
+    region: str | None = None,
     q: str | None = None,
     promo: str | None = None,
     available: str | None = None,
@@ -77,6 +81,7 @@ def overview(
         days=days,
         brand=brand,
         site_id=site_id,
+        region=region,
         q=q,
         promo=promo,
         available=available,
@@ -93,6 +98,7 @@ def list_skus(
     days: int | None = 7,
     brand: str | None = None,
     site_id: str | None = None,
+    region: str | None = None,
     q: str | None = None,
     promo: str | None = None,
     available: str | None = None,
@@ -117,6 +123,7 @@ def list_skus(
         days=days,
         brand=brand,
         site_id=site_id,
+        region=region,
         q=q,
         promo=promo,
         available=available,

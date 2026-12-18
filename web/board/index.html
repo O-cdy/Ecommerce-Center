@@ -4,36 +4,24 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>看板 · shop-intel</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("platform-theme") || localStorage.getItem("news-board-theme") || "system";
+        document.documentElement.dataset.theme = t;
+      } catch (e) {
+        document.documentElement.dataset.theme = "system";
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/web/vendor/oh/tokens.css" />
+  <link rel="stylesheet" href="/web/vendor/oh/topbar.css" />
   <link rel="stylesheet" href="/web/shared/tokens.css" />
   <link rel="stylesheet" href="/web/shared/chrome.css" />
 </head>
-<body data-host="app">
-  <header class="topbar board-topbar">
-    <div class="brand-block board-brand">
-      <strong class="brand-title" id="display-name">shop-intel</strong>
-      <span class="brand-sub" id="project-label">—</span>
-    </div>
-    <div class="chrome-seg board-only">
-      <label>项目
-        <select id="project-select"></select>
-      </label>
-    </div>
-    <div class="topbar-actions board-tools">
-      <span class="muted fx-meta-text" id="fx-meta">FX —</span>
-      <button type="button" class="icon-btn" id="refresh" title="刷新">↻</button>
-      <a class="icon-btn board-only" id="hop-admin" href="/web/admin/" title="管理后台">A</a>
-    </div>
-  </header>
-  <main class="board-host pane">
-    <div id="state-banner" class="state-banner" hidden></div>
-    <section id="kpi-strip" class="kpi-strip-host"></section>
-    <section id="insight-strip" class="insight-strip-host"></section>
-    <section id="filter-bar" class="filter-bar-host"></section>
-    <section id="table-root" class="table-host"></section>
-    <section id="sku-cards" class="sku-cards" aria-live="polite"></section>
-    <section id="pager" class="pager-host"></section>
-  </main>
-  <aside id="sku-drawer" class="sku-drawer" hidden></aside>
+<body data-host="app" data-page="board" data-layout="viewport-fit">
+  <div id="oh-topbar-root"></div>
+  <div id="view-root" class="si-view-root"></div>
   <script type="module" src="/web/board/board.js"></script>
 </body>
 </html>

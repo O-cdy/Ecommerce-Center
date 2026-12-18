@@ -1,27 +1,25 @@
 /** Query string ↔ board state. */
 
-const KEYS = [
-  "project_id",
-  "days",
-  "brand",
-  "site_id",
-  "q",
-  "promo",
-  "available",
-  "ever_available",
-  "price_min",
-  "price_max",
-  "kpi",
-  "sort",
-  "order",
-  "limit",
-  "offset",
-  "display",
-  "variant_id",
-  "insight",
-  "host",
-  "layout",
-];
+const DENSITY_KEY = "si_density";
+
+export function readDensity() {
+  try {
+    const v = localStorage.getItem(DENSITY_KEY);
+    return v === "comfortable" ? "comfortable" : "compact";
+  } catch {
+    return "compact";
+  }
+}
+
+export function writeDensity(v) {
+  const d = v === "comfortable" ? "comfortable" : "compact";
+  try {
+    localStorage.setItem(DENSITY_KEY, d);
+  } catch {
+    /* ignore */
+  }
+  return d;
+}
 
 export function readState(search = location.search) {
   const sp = new URLSearchParams(search);
@@ -30,6 +28,7 @@ export function readState(search = location.search) {
     days: Number(sp.get("days") || 7),
     brand: sp.get("brand") || "",
     siteId: sp.get("site_id") || "",
+    region: sp.get("region") || "",
     q: sp.get("q") || "",
     promo: sp.get("promo") || "",
     available: sp.get("available") || "",
@@ -43,22 +42,49 @@ export function readState(search = location.search) {
     offset: Number(sp.get("offset") || 0),
     display: sp.get("display") || "native",
     variantId: sp.get("variant_id") || "",
-    // Default collapsed summary strip; insight=1 expands.
-    insightCollapsed: sp.get("insight") !== "1",
+    insightOpen: sp.get("insight") === "1",
     host: sp.get("host") || "",
-    layout: sp.get("layout") || "",
+    density: readDensity(),
   };
   if (![50, 100, 200].includes(st.limit)) st.limit = 50;
   return st;
 }
 
-export function writeState(st, { replace = true } = {}) {
-  const sp = new URLSearchParams();
+export function writeState(st, { replace = true, preserve = [] } = {}) {
+  const sp = new URLSearchParams(location.search);
+  // Drop known board keys then rewrite; keep view= for shell.
+  const drop = [
+    "project_id",
+    "days",
+    "brand",
+    "site_id",
+    "region",
+    "q",
+    "promo",
+    "available",
+    "ever_available",
+    "price_min",
+    "price_max",
+    "kpi",
+    "sort",
+    "order",
+    "limit",
+    "offset",
+    "display",
+    "variant_id",
+    "insight",
+    "host",
+    "layout",
+  ];
+  for (const k of drop) {
+    if (!preserve.includes(k)) sp.delete(k);
+  }
   const map = {
     project_id: st.projectId,
     days: st.days,
     brand: st.brand,
     site_id: st.siteId,
+    region: st.region,
     q: st.q,
     promo: st.promo,
     available: st.available,
@@ -72,9 +98,9 @@ export function writeState(st, { replace = true } = {}) {
     offset: st.offset,
     display: st.display,
     variant_id: st.variantId,
-    insight: st.insightCollapsed ? "" : "1",
-    host: st.host,
-    layout: st.layout,
+    insight: st.insightOpen ? "1" : "",
+    // shell is same-page composition — do not leak host=shell into URL
+    host: st.host === "export" ? "export" : st.host === "app" ? "" : "",
   };
   for (const [k, v] of Object.entries(map)) {
     if (v == null || v === "" || v === false) continue;
@@ -91,49 +117,6 @@ export function writeState(st, { replace = true } = {}) {
   if (replace) history.replaceState(null, "", url);
   else history.pushState(null, "", url);
   if (st.projectId) localStorage.setItem("si_project_id", st.projectId);
-  notifyShell(st);
-}
-
-/** iframe → parent Shell: sync top-level URL (same-origin only). */
-export function notifyShell(st, extra = {}) {
-  if (typeof window === "undefined" || window.parent === window) return;
-  if (st.host !== "shell") return;
-  try {
-    window.parent.postMessage(
-      {
-        type: "si:state",
-        view: extra.view || "board",
-        project_id: st.projectId || "",
-        days: st.days,
-        brand: st.brand,
-        site_id: st.siteId,
-        q: st.q,
-        promo: st.promo,
-        kpi: st.kpi,
-        sort: st.sort,
-        order: st.order,
-        limit: st.limit,
-        offset: st.offset,
-        display: st.display,
-        variant_id: st.variantId,
-        insight: st.insightCollapsed ? "0" : "1",
-        layout: st.layout,
-        ...extra,
-      },
-      window.location.origin
-    );
-  } catch {
-    /* ignore */
-  }
-}
-
-export function listenShellMessages(handlers = {}) {
-  window.addEventListener("message", (ev) => {
-    if (ev.origin !== window.location.origin) return;
-    const data = ev.data || {};
-    if (data.type === "si:layout" && handlers.onLayout) handlers.onLayout(data.layout);
-    if (data.type === "si:navigate" && handlers.onNavigate) handlers.onNavigate(data);
-  });
 }
 
 export function overviewQuery(st) {
@@ -141,6 +124,7 @@ export function overviewQuery(st) {
   if (st.days) sp.set("days", st.days);
   if (st.brand) sp.set("brand", st.brand);
   if (st.siteId) sp.set("site_id", st.siteId);
+  if (st.region) sp.set("region", st.region);
   if (st.q) sp.set("q", st.q);
   if (st.promo) sp.set("promo", st.promo);
   if (st.available) sp.set("available", st.available);
@@ -160,3 +144,7 @@ export function skusQuery(st) {
   if (st.display) sp.set("display", st.display);
   return sp.toString();
 }
+
+/** @deprecated iframe shell bridge removed in scheme B */
+export function notifyShell() {}
+export function listenShellMessages() {}

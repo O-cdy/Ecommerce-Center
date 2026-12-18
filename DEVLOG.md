@@ -1,5 +1,18 @@
 # 开发变更
 
+## 2026-12-18T08:22:59Z
+
+方案 B：同页 oh-topbar（无 iframe / 无产品侧栏）；vendor sync `--check`；viewport-fit@1024；KPI 微卡 + 异动 fixed 浮层；筛选含 region 级联；表头排序 aria-sort；密度切换；`--si-*` 映射 adopted tokens + `color-scheme`；`QueryFilter.regions` / facets / `sku_detail.prev_price`；Admin 返回 `/web/shell/?view=board`；`accept_browser` 断言重写。正式库 SHA256 未变。
+
+### 测试清单
+- [x] `pytest` 68 绿（含 `test_region_filter`）
+- [x] `scripts/sync_oh_vendor.py --check` VENDOR_OK
+- [x] `bench_board_query.py` 2d + `--days 30` BENCH_OK（p95≈247 / 244 ≤300）
+- [x] `http_skus_bench.py` HTTP_BENCH_OK（p95_max≈105）
+- [x] `smoke_collect.py` SMOKE_OK（PROD_DB_UNCHANGED）
+- [x] `accept_browser.py` ×2 ACCEPT_BROWSER_OK
+- [x] 正式库 SHA256=`df014c025470e1ea25dc335e14d7532a9026c6c704846bdd98bb17ea5c7d0aad` 与实施前一致
+
 ## 2026-12-18T06:55:00Z
 
 六项产品级收口（M1–M6，基线 `1dfb2ef`）：滚动契约仅 `data-host=app|export|shell`；Admin 汇率工具上移、sites 表随内容增长。Insight 默认摘要条 + flex 圆点；表列站点/价格零截断/日变幅%；抽屉图外链事件金额/跨站按站折叠/遮罩焦点。KPI↔promo、筛选芯片、`si:state|layout|navigate`、insight 跟筛选、抽屉游标。Shell 壳内 view 路由 + SVG 侧栏 + 窄屏 Modal；Admin `host=shell` 去双顶栏。方案 C `kpi_new`（站点基线日）；`formatDeltaPct`；Jobs 中文/耗时/scheduler；`idx_variants_project_sku` 幂等。正式库 SHA256 未变。
