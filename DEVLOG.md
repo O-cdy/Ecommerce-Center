@@ -1,5 +1,15 @@
 # 开发变更
 
+## 2026-12-18T18:10:00Z
+
+`2c005ca` 验收快修：`#list-view-seg` 去掉密度图标 32×32 裁切（`.list-view-seg` + chrome 覆盖）；accept 增加按钮不溢出断言，并重拍 `shell-file-rail` / `shell-8780-rail` 与 `real-1280-*`。8767 改用 runtime copy + `SHOP_INTEL_DISABLE_WORKER=1` 重启，正式库 SHA 零漂移。
+
+### 测试清单
+- [x] `pytest` 76 绿
+- [x] `accept_browser.py` ACCEPT_BROWSER_OK；`shell-*-rail.png` / `real-1280-*` 时间戳更新
+- [x] `GET /api/projects/ess/skus?limit=50` 含 `product_id` + 非空 `variant_label`；`group_by=product` 200 + `products[]`
+- [x] 正式库 SHA=`52364be6…` 不变
+
 ## 2026-12-18T17:55:00Z
 
 变体双行 + 按产品聚合 + 六项边界落地（产品仓 ADR `0003`；无根仓提交）。

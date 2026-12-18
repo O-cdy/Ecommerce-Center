@@ -231,6 +231,23 @@ select, input, textarea {
 .filter-bar .density-seg, .filter-bar .oh-density-seg {
   margin-left: auto; flex: none;
 }
+/* Text label seg — must not inherit icon-button 32×32 from .oh-seg / .oh-density-seg */
+.filter-bar .list-view-seg,
+#list-view-seg.list-view-seg,
+#list-view-seg {
+  margin-left: auto; flex: none; overflow: visible;
+}
+#list-view-seg button,
+.list-view-seg button {
+  width: auto !important;
+  min-width: max-content;
+  height: 32px;
+  padding: 0 10px;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1;
+  flex: none;
+}
 .filter-chips {
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 0;
   font-size: 12px; min-height: 0;

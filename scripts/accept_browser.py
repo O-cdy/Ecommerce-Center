@@ -305,6 +305,16 @@ def main() -> int:
                       const pager = document.getElementById('pager');
                       const dens = document.getElementById('list-view-seg');
                       const densBtns = dens ? dens.querySelectorAll('button[data-view-mode]') : [];
+                      const listViewOk = densBtns.length
+                        ? [...densBtns].every((btn) => {
+                            const cs = getComputedStyle(btn);
+                            const singleLine = (btn.scrollHeight <= btn.clientHeight + 2)
+                              && cs.whiteSpace === 'nowrap';
+                            const noClip = btn.scrollWidth <= btn.clientWidth + 1;
+                            const text = (btn.textContent || '').trim();
+                            return singleLine && noClip && text.length >= 2 && btn.clientWidth >= 48;
+                          })
+                        : false;
                       const settingsSvg = document.querySelector('#oh-settings svg')?.innerHTML || '';
                       const themeSvg = document.querySelector('#oh-theme svg')?.innerHTML || '';
                       const neutral = [...document.querySelectorAll('button.th-sort[aria-sort="none"] svg')];
@@ -364,6 +374,8 @@ def main() -> int:
                         sameMain,
                         pagerEnds,
                         densityBtns: densBtns.length,
+                        listViewOk,
+                        listViewLabels: [...densBtns].map((b) => (b.textContent || '').trim()),
                         settingsNeTheme: settingsSvg !== themeSvg && !!settingsSvg && !!themeSvg,
                         neutralSort: neutral.length > 0,
                         statusDots: statusDots.length,
@@ -395,6 +407,8 @@ def main() -> int:
                     errors.append(f"{label} pager not end-aligned: {info}")
                 if int(info.get("densityBtns") or 0) < 2:
                     errors.append(f"{label} density dual icons missing: {info}")
+                if not info.get("listViewOk"):
+                    errors.append(f"{label} list-view-seg buttons clipped/wrapped: {info}")
                 if not info.get("settingsNeTheme"):
                     errors.append(f"{label} settings SVG equals theme SVG: {info}")
                 if not info.get("neutralSort"):
@@ -652,22 +666,74 @@ def main() -> int:
             expect(page.locator("#status")).to_contain_text("无法连接")
             shots.append(shot(page, "entry-offline-degraded"))
 
-            # Shell mount online/offline via file shell if present
+            def assert_list_view_seg(page_obj, label: str) -> None:
+                info = page_obj.evaluate(
+                    """() => {
+                      const dens = document.getElementById('list-view-seg');
+                      const btns = dens ? [...dens.querySelectorAll('button[data-view-mode]')] : [];
+                      return {
+                        n: btns.length,
+                        labels: btns.map((b) => (b.textContent || '').trim()),
+                        ok: btns.length >= 2 && btns.every((btn) => {
+                          const cs = getComputedStyle(btn);
+                          return btn.scrollWidth <= btn.clientWidth + 1
+                            && btn.scrollHeight <= btn.clientHeight + 2
+                            && cs.whiteSpace === 'nowrap'
+                            && btn.clientWidth >= 48
+                            && (btn.textContent || '').trim().length >= 2;
+                        }),
+                      };
+                    }"""
+                )
+                if not info.get("ok"):
+                    errors.append(f"{label} list-view-seg clipped/wrapped: {info}")
+
+            def capture_shell_rail(page_obj, shot_name: str, label: str) -> None:
+                """Click shop-intel on OHarness rail and screenshot (iframe may show entry or live)."""
+                page_obj.set_viewport_size({"width": 1280, "height": 800})
+                page_obj.wait_for_selector("#platform-boards .platform-board", timeout=15000)
+                btn = page_obj.locator('#platform-boards .platform-board[data-id="shop-intel"]')
+                if btn.count() == 0:
+                    errors.append(f"{label}: shop-intel rail button missing")
+                    return
+                btn.click()
+                page_obj.wait_for_function(
+                    """() => {
+                      const b = document.querySelector('#platform-boards .platform-board[data-id="shop-intel"]');
+                      const f = document.getElementById('product-frame');
+                      return !!(b && b.classList.contains('on') && f && f.getAttribute('data-product') === 'shop-intel');
+                    }""",
+                    timeout=15000,
+                )
+                page_obj.wait_for_timeout(2000)
+                shots.append(shot(page_obj, shot_name))
+
+            # Shell file:// rail → shop-intel
             shell_path = OH_ROOT / "var" / "shell.html"
             if shell_path.exists():
                 shell_page = context.new_page()
-                shell_page.set_viewport_size({"width": 1280, "height": 800})
-                shell_page.goto(shell_path.as_uri(), wait_until="domcontentloaded")
-                # click shop-intel if present
                 try:
-                    rail = shell_page.locator('[data-product="shop-intel"], a[href*="shop-intel"]').first
-                    if rail.count():
-                        rail.click()
-                        shell_page.wait_for_timeout(2500)
-                        shots.append(shot(shell_page, "shell-file-shop-intel"))
+                    shell_page.goto(shell_path.as_uri(), wait_until="domcontentloaded", timeout=30000)
+                    capture_shell_rail(shell_page, "shell-file-rail", "shell-file")
+                    shots.append(shot(shell_page, "shell-file-shop-intel"))
                 except Exception as e:
-                    errors.append(f"shell file mount soft fail: {e}")
+                    errors.append(f"shell file rail fail: {e}")
                 shell_page.close()
+            else:
+                errors.append("var/shell.html missing — cannot shoot shell-file-rail")
+
+            # Shell http://127.0.0.1:8780 rail → shop-intel (existing http.server of OHarness root)
+            shell_8780 = context.new_page()
+            try:
+                shell_8780.goto(
+                    "http://127.0.0.1:8780/var/shell.html",
+                    wait_until="domcontentloaded",
+                    timeout=30000,
+                )
+                capture_shell_rail(shell_8780, "shell-8780-rail", "shell-8780")
+            except Exception as e:
+                errors.append(f"shell-8780 rail fail: {e}")
+            shell_8780.close()
 
             # --- Real prod-DB copy shots (read-only; DISABLE_WORKER) ---
             if PROD_DB.exists() and sha256_file(PROD_DB) == EXPECTED_PROD_SHA:
@@ -721,6 +787,7 @@ def main() -> int:
                             "() => !!document.getElementById('kpi-strip') && document.querySelectorAll('#sku-table tbody tr.sku-row').length > 0",
                             timeout=60000,
                         )
+                        assert_list_view_seg(real_page, "real-1280")
                         shots.append(shot(real_page, "real-1280-dual-line"))
                         # Prefer EcoFlow / high-variant product if present
                         real_page.locator("#list-view-seg button[data-view-mode='product']").click()
@@ -729,6 +796,7 @@ def main() -> int:
                             timeout=15000,
                         )
                         real_page.wait_for_timeout(800)
+                        assert_list_view_seg(real_page, "real-1280-product")
                         shots.append(shot(real_page, "real-1280-product-view"))
                         exp = real_page.locator("#sku-table tbody tr.product-row button.row-expand").first
                         if exp.count():

@@ -159,7 +159,7 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onListView
 
   const listView = state.listView === "product" ? "product" : "sku";
   const viewSeg = el("div", {
-    className: "oh-density-seg oh-seg",
+    className: "list-view-seg oh-seg",
     id: "list-view-seg",
     role: "group",
     "aria-label": "列表视图",
