@@ -70,13 +70,15 @@ export function renderPriceChart(
 
   const w = 360;
   const h = 140;
-  const pad = 24;
-  const xs = points.map((_, i) => pad + (i * (w - pad * 2)) / Math.max(points.length - 1, 1));
+  const padL = 56;
+  const padR = 16;
+  const padY = 24;
+  const xs = points.map((_, i) => padL + (i * (w - padL - padR)) / Math.max(points.length - 1, 1));
   const vals = points.flatMap((p) => [p.price, p.compare].filter((v) => v != null));
   const min = Math.min(...vals);
   const max = Math.max(...vals);
   const span = Math.max(max - min, 1);
-  const y = (v) => h - pad - ((v - min) / span) * (h - pad * 2);
+  const y = (v) => h - padY - ((v - min) / span) * (h - padY * 2);
   const svgNS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNS, "svg");
   svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
@@ -84,15 +86,20 @@ export function renderPriceChart(
   svg.setAttribute("role", "img");
   svg.dataset.mode = "daily";
 
-  // Y-axis end ticks
-  for (const [val, anchor] of [
-    [max, pad],
-    [min, h - pad],
-  ]) {
+  // Y-axis end ticks in left gutter only; skip duplicate when flat range.
+  const axisPairs =
+    Math.abs(y(max) - y(min)) < 16
+      ? [[max, padY]]
+      : [
+          [max, padY],
+          [min, h - padY],
+        ];
+  for (const [val, anchor] of axisPairs) {
     const t = document.createElementNS(svgNS, "text");
-    t.setAttribute("x", "4");
-    t.setAttribute("y", String(anchor + (anchor === pad ? 10 : -2)));
-    t.setAttribute("class", "pt-label");
+    t.setAttribute("x", String(padL - 6));
+    t.setAttribute("y", String(anchor + (anchor === padY ? 10 : -2)));
+    t.setAttribute("text-anchor", "end");
+    t.setAttribute("class", "axis-label");
     t.setAttribute("font-size", "10");
     t.textContent = formatMoney(val, cur);
     svg.appendChild(t);
@@ -118,10 +125,11 @@ export function renderPriceChart(
     c.setAttribute("r", "4");
     c.setAttribute("class", "pt");
     svg.appendChild(c);
+    // Single-point value sits above the plot, not in the Y gutter.
     const t = document.createElementNS(svgNS, "text");
-    t.setAttribute("x", xs[0]);
-    t.setAttribute("y", y(points[0].price) - 8);
-    t.setAttribute("text-anchor", "middle");
+    t.setAttribute("x", String(Math.min(xs[0] + 8, w - padR)));
+    t.setAttribute("y", String(Math.max(14, y(points[0].price) - 10)));
+    t.setAttribute("text-anchor", xs[0] < padL + 40 ? "start" : "middle");
     t.setAttribute("class", "pt-label");
     t.textContent = formatMoney(points[0].price, cur);
     svg.appendChild(t);

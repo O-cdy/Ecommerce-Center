@@ -27,6 +27,15 @@ html[data-theme="light"] {
   --radius-md: 10px;
   --radius-lg: 16px;
   --font: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  /* Semantic extras for board chrome */
+  --kpi-divider: #d7dee8;
+  --insight-warm: #b45309;
+  --insight-warm-bg: #fff4e5;
+  --thead-bg: #eef2f7;
+  --status-ok: #15803d;
+  --status-muted: #94a3b8;
+  --seg-on: #e7eef8;
+  --online: #16a34a;
 }
 
 html[data-theme="dark"] {
@@ -48,6 +57,14 @@ html[data-theme="dark"] {
   --bad: #f87171;
   --bad-bg: #7f1d1d;
   --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --kpi-divider: #2a3648;
+  --insight-warm: #fbbf24;
+  --insight-warm-bg: #3b2a12;
+  --thead-bg: #1a2330;
+  --status-ok: #4ade80;
+  --status-muted: #64748b;
+  --seg-on: #243348;
+  --online: #4ade80;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -70,6 +87,14 @@ html[data-theme="dark"] {
     --bad: #f87171;
     --bad-bg: #7f1d1d;
     --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    --kpi-divider: #2a3648;
+    --insight-warm: #fbbf24;
+    --insight-warm-bg: #3b2a12;
+    --thead-bg: #1a2330;
+    --status-ok: #4ade80;
+    --status-muted: #64748b;
+    --seg-on: #243348;
+    --online: #4ade80;
   }
 }
 

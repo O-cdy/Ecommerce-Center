@@ -1,4 +1,5 @@
 import { clear, el } from "../dom.js";
+import { iconHtml } from "/web/vendor/oh/icons.js";
 
 const SORT_OPTS = [
   ["updated_at", "更新时间"],
@@ -12,22 +13,19 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
   clear(root);
   const bar = el("div", { className: "filter-bar", id: "filter-bar-row" });
 
-  function field(label, control, cls = "") {
-    return el("label", { className: "field inline" + (cls ? ` ${cls}` : "") }, [
-      el("span", { text: label }),
-      control,
-    ]);
-  }
-
+  const qWrap = el("div", { className: "filter-search" });
+  qWrap.innerHTML = iconHtml("search");
   const q = el("input", {
     type: "search",
     id: "filter-q",
     value: state.q || "",
-    placeholder: "搜索标题/SKU",
+    placeholder: "搜索标题 / SKU",
+    "aria-label": "搜索标题或 SKU",
     onChange: (e) => onChange({ q: e.target.value, offset: 0 }),
   });
+  qWrap.appendChild(q);
 
-  const regionChildren = [el("option", { value: "", text: "全部市场" })];
+  const regionChildren = [el("option", { value: "", text: "市场/国家" })];
   for (const g of facets.regions || []) {
     const label = g.group || g.label || "其他";
     const members = g.regions || [];
@@ -45,20 +43,13 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
           )
         )
       );
-    } else if (g.value) {
-      regionChildren.push(
-        el("option", {
-          value: g.value,
-          selected: state.region === g.value,
-          text: `${label} (${g.count || 0})`,
-        })
-      );
     }
   }
   const region = el(
     "select",
     {
       id: "filter-region",
+      "aria-label": "市场/国家",
       onChange: (e) => {
         const nextRegion = e.target.value;
         let nextSite = state.siteId || "";
@@ -76,6 +67,7 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
     "select",
     {
       id: "filter-brand",
+      "aria-label": "品牌",
       onChange: (e) => {
         const nextBrand = e.target.value;
         let nextSite = state.siteId || "";
@@ -111,20 +103,19 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
       el(
         "optgroup",
         { label: b },
-        list.map((s) => {
-          const label = s.label || s.value;
-          return el("option", {
+        list.map((s) =>
+          el("option", {
             value: s.value,
             selected: state.siteId === s.value,
-            text: `${label} (${s.count})`,
-          });
-        })
+            text: `${s.label || s.value} (${s.count})`,
+          })
+        )
       )
     );
   }
   const site = el(
     "select",
-    { id: "filter-site", onChange: (e) => onChange({ siteId: e.target.value, offset: 0 }) },
+    { id: "filter-site", "aria-label": "站点", onChange: (e) => onChange({ siteId: e.target.value, offset: 0 }) },
     siteChildren
   );
 
@@ -132,6 +123,7 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
     "select",
     {
       id: "filter-promo",
+      "aria-label": "促销",
       onChange: (e) => {
         const v = e.target.value;
         const next = { promo: v, offset: 0 };
@@ -149,31 +141,49 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
 
   const days = el(
     "select",
-    { id: "filter-days", onChange: (e) => onChange({ days: Number(e.target.value), offset: 0 }) },
-    [7, 14, 30, 90].map((d) => el("option", { value: String(d), selected: Number(state.days) === d, text: `${d}天` }))
+    {
+      id: "filter-days",
+      "aria-label": "时间窗口",
+      onChange: (e) => onChange({ days: Number(e.target.value), offset: 0 }),
+    },
+    [7, 14, 30, 90].map((d) =>
+      el("option", { value: String(d), selected: Number(state.days) === d, text: d === 7 ? "近7天" : `近${d}天` })
+    )
   );
 
   const density = state.density === "comfortable" ? "comfortable" : "compact";
-  const densityBtn = el("button", {
-    type: "button",
-    className: "icon-btn density-btn",
-    id: "density-toggle",
-    title: density === "compact" ? "紧凑（点按切换舒适）" : "舒适（点按切换紧凑）",
-    "aria-label": "密度",
-    "aria-pressed": density === "comfortable",
-    text: density === "compact" ? "≡" : "☰",
-    onClick: () => {
-      const next = density === "compact" ? "comfortable" : "compact";
-      onDensity && onDensity(next);
-    },
+  const dens = el("div", {
+    className: "oh-density-seg",
+    id: "density-seg",
+    role: "group",
+    "aria-label": "行密度",
   });
+  const comfortBtn = el("button", {
+    type: "button",
+    "data-density": "comfortable",
+    title: "舒适",
+    "aria-label": "舒适行高",
+    "aria-pressed": density === "comfortable",
+    onClick: () => onDensity && onDensity("comfortable"),
+  });
+  comfortBtn.innerHTML = iconHtml("densityComfort");
+  const compactBtn = el("button", {
+    type: "button",
+    "data-density": "compact",
+    title: "紧凑",
+    "aria-label": "紧凑行高",
+    "aria-pressed": density === "compact",
+    onClick: () => onDensity && onDensity("compact"),
+  });
+  compactBtn.innerHTML = iconHtml("densityCompact");
+  dens.append(comfortBtn, compactBtn);
 
-  // Compact sort for card / narrow layout (shares sort/order URL).
   const sort = el(
     "select",
     {
       id: "filter-sort",
       className: "card-sort-control",
+      "aria-label": "排序字段",
       onChange: (e) => onChange({ sort: e.target.value, offset: 0 }),
     },
     SORT_OPTS.map(([v, t]) => el("option", { value: v, selected: state.sort === v, text: t }))
@@ -183,6 +193,7 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
     {
       id: "filter-order",
       className: "card-sort-control",
+      "aria-label": "排序方向",
       onChange: (e) => onChange({ order: e.target.value, offset: 0 }),
     },
     [
@@ -192,15 +203,15 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
   );
 
   bar.append(
-    field("搜索", q),
-    field("市场", region),
-    field("品牌", brand),
-    field("站点", site),
-    field("促销", promo),
-    field("窗口", days),
-    field("排序", sort, "card-sort-field"),
-    field("方向", order, "card-sort-field"),
-    densityBtn
+    qWrap,
+    region,
+    brand,
+    site,
+    promo,
+    days,
+    el("span", { className: "card-sort-field" }, [sort]),
+    el("span", { className: "card-sort-field" }, [order]),
+    dens
   );
   root.appendChild(bar);
 
@@ -220,7 +231,6 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
     className: "filter-chips",
     id: "filter-chips",
     hidden: chips.length === 0,
-    style: chips.length ? "" : "height:0;margin:0;overflow:hidden",
   });
   if (chips.length) {
     for (const [k, v, clearPartial] of chips) {

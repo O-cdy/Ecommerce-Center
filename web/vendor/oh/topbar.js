@@ -118,7 +118,19 @@ export function mountOhTopbar(root, opts = {}) {
   if (opts.leftExtra) left.appendChild(opts.leftExtra);
 
   // Mid: FX / display / refresh / export
-  if (opts.fxBadge) mid.appendChild(opts.fxBadge);
+  // Ensure FX badge carries online dot markup when a plain node is passed.
+  if (opts.fxBadge) {
+    const fxNode = opts.fxBadge;
+    if (fxNode && !fxNode.querySelector?.(".oh-topbar__online")) {
+      if (fxNode.classList && fxNode.classList.contains("oh-topbar__fx")) {
+        const text = fxNode.textContent || "";
+        fxNode.textContent = "";
+        fxNode.appendChild(el("span", { className: "oh-topbar__online", "aria-hidden": "true" }));
+        fxNode.appendChild(el("span", { className: "oh-topbar__fx-text", text }));
+      }
+    }
+    mid.appendChild(fxNode);
+  }
   if (opts.displaySeg) mid.appendChild(opts.displaySeg);
   if (opts.onRefresh) {
     mid.appendChild(
@@ -268,10 +280,32 @@ export function mountOhTopbar(root, opts = {}) {
     setFxText(text) {
       let badge = mid.querySelector(".oh-topbar__fx");
       if (!badge) {
-        badge = el("span", { className: "oh-topbar__fx" });
+        badge = el("span", { className: "oh-topbar__fx" }, [
+          el("span", { className: "oh-topbar__online", "aria-hidden": "true" }),
+          el("span", { className: "oh-topbar__fx-text", text: text || "" }),
+        ]);
         mid.insertBefore(badge, mid.firstChild);
+        return;
       }
-      badge.textContent = text || "";
+      let label = badge.querySelector(".oh-topbar__fx-text");
+      if (!label) {
+        if (!badge.querySelector(".oh-topbar__online")) {
+          badge.insertBefore(el("span", { className: "oh-topbar__online", "aria-hidden": "true" }), badge.firstChild);
+        }
+        label = el("span", { className: "oh-topbar__fx-text" });
+        badge.appendChild(label);
+      }
+      label.textContent = text || "";
+    },
+    /** Hide/show board-only mid chrome (FX + native/USD). Admin view should pass false. */
+    setBoardChromeVisible(visible) {
+      const show = visible !== false;
+      mid.querySelectorAll(".oh-topbar__fx, #display-seg, .oh-topbar__seg[data-role=display]").forEach((n) => {
+        n.hidden = !show;
+      });
+      if (opts.displaySeg) opts.displaySeg.hidden = !show;
+      if (opts.fxBadge) opts.fxBadge.hidden = !show;
+      root.dataset.boardChrome = show ? "1" : "0";
     },
     destroy() {
       document.removeEventListener("click", onDoc);

@@ -1,7 +1,6 @@
 import { apiFetch } from "../shared/api.js";
 import { renderDataTable } from "../shared/components/data-table.js";
 import { renderFilterBar } from "../shared/components/filter-bar.js";
-import { renderInsightStrip } from "../shared/components/insight-strip.js";
 import { renderKpiStrip } from "../shared/components/kpi-strip.js";
 import { renderPagination } from "../shared/components/pagination.js";
 import { renderSkuCards } from "../shared/components/sku-cards.js";
@@ -21,13 +20,18 @@ function ensureBoardDom(root) {
   root.innerHTML = "";
   root.className = "board-host pane";
   root.innerHTML = `
-    <div id="state-banner" class="state-banner" hidden></div>
-    <section id="kpi-strip" class="kpi-strip-host"></section>
-    <section id="insight-strip" class="insight-strip-host"></section>
-    <section id="filter-bar" class="filter-bar-host"></section>
-    <section id="table-root" class="table-host"></section>
-    <section id="sku-cards" class="sku-cards" aria-live="polite"></section>
-    <section id="pager" class="pager-host"></section>
+    <div class="board-canvas">
+      <div id="state-banner" class="state-banner" hidden></div>
+      <section class="oh-card board-kpi-card">
+        <div id="kpi-strip" class="kpi-strip-host"></div>
+      </section>
+      <section class="oh-card board-main-card">
+        <div id="filter-bar" class="filter-bar-host"></div>
+        <div id="table-root" class="table-host"></div>
+        <div id="sku-cards" class="sku-cards" aria-live="polite"></div>
+        <footer id="pager" class="pager-host board-pager"></footer>
+      </section>
+    </div>
   `;
   let drawer = document.getElementById("sku-drawer");
   if (!drawer) {
@@ -180,7 +184,6 @@ export async function mountBoard(root, opts = {}) {
     writeState(state);
     const banner = document.getElementById("state-banner");
     const kpiRoot = document.getElementById("kpi-strip");
-    const insightRoot = document.getElementById("insight-strip");
     const filterRoot = document.getElementById("filter-bar");
     const pagerRoot = document.getElementById("pager");
     const drawerRoot = document.getElementById("sku-drawer");
@@ -198,8 +201,6 @@ export async function mountBoard(root, opts = {}) {
       const fxBase = (ov.fx_meta && ov.fx_meta.base) || "USD";
       const fxText = `FX ${ov.fx_meta?.source || ""} · ${ov.fx_meta?.as_of || ""} · ${fxBase}`;
       if (opts.onFxMeta) opts.onFxMeta(fxText);
-      const fxEl = document.getElementById("fx-meta");
-      if (fxEl) fxEl.textContent = fxText;
 
       const kpiActive = state.kpi === "promo" || state.promo === "true" ? "promo" : state.kpi;
       renderKpiStrip(kpiRoot, {
@@ -207,6 +208,11 @@ export async function mountBoard(root, opts = {}) {
         active: kpiActive,
         excluded: ov.excluded_anomaly_count,
         fxBase,
+        insight: ov.insight,
+        insightOpen: Boolean(state.insightOpen),
+        insightTitle: (ov.insight && ov.insight.title) || "当前筛选异动",
+        onInsightToggle: (open) => patch({ insightOpen: open }),
+        onOpenVariant: (id) => openDrawer(id, true, "insight"),
         onSelect: (kpi) => {
           if (kpi === "promo") patch({ kpi: "promo", promo: "true", offset: 0 });
           else if (kpi === "") {
@@ -216,23 +222,19 @@ export async function mountBoard(root, opts = {}) {
           } else patch({ kpi, promo: state.promo === "true" ? "" : state.promo, offset: 0 });
         },
       });
-      renderInsightStrip(insightRoot, {
-        insight: ov.insight,
-        title: (ov.insight && ov.insight.title) || "当前筛选异动",
-        open: Boolean(state.insightOpen),
-        onToggle: (open) => patch({ insightOpen: open }),
-        onOpenVariant: (id) => openDrawer(id, true, "insight"),
-      });
-      renderFilterBar(filterRoot, {
-        state,
-        facets: ov.facets,
-        onChange: (p) => patch(p),
-        onDensity: (d) => {
-          state.density = writeDensity(d);
-          document.body.dataset.density = state.density;
-          paintLists(pageSkus, fxBase);
-        },
-      });
+      const paintFilter = () =>
+        renderFilterBar(filterRoot, {
+          state,
+          facets: ov.facets,
+          onChange: (p) => patch(p),
+          onDensity: (d) => {
+            state.density = writeDensity(d);
+            document.body.dataset.density = state.density;
+            paintLists(pageSkus, fxBase);
+            paintFilter();
+          },
+        });
+      paintFilter();
       if (!sk.skus.length) {
         renderStateBanner(banner, { status: "empty", message: "无匹配 SKU" });
       } else {

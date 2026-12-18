@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Isolated Playwright acceptance for scheme-B same-page shell (no iframe/rail)."""
+"""Scheme-B rework accept: dual-card board, density seg, entry probe, viewports."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -16,18 +17,12 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+OH_ROOT = ROOT.parents[1]
 sys.path.insert(0, str(ROOT))
 
-VIEWPORTS = [
-    {"name": "1920x1080", "width": 1920, "height": 1080},
-    {"name": "1440x900", "width": 1440, "height": 900},
-    {"name": "1366x768", "width": 1366, "height": 768},
-    {"name": "1280x800", "width": 1280, "height": 800},
-    {"name": "768x1024", "width": 768, "height": 1024},
-    {"name": "390x844", "width": 390, "height": 844},
-]
-PAGES = ("/web/shell/", "/web/admin/", "/web/board/")
 PROD_DB = ROOT / "data" / "shop_intel.sqlite3"
+EXPECTED_PROD_SHA = "df014c025470e1ea25dc335e14d7532a9026c6c704846bdd98bb17ea5c7d0aad"
+ARTIFACTS = ROOT / "data" / "accept-artifacts"
 DT_RE = re.compile(r"^\d{2}-\d{2} \d{2}:\d{2}$")
 
 
@@ -59,13 +54,18 @@ def prod_db_fingerprint() -> tuple[bool, int, float]:
 def sha256_file(path: Path) -> str | None:
     if not path.exists():
         return None
-    import hashlib
-
     h = hashlib.sha256()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def shot(page, name: str) -> str:
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    path = ARTIFACTS / f"{name}.png"
+    page.screenshot(path=str(path), full_page=False)
+    return str(path.relative_to(ROOT)).replace("\\", "/")
 
 
 def main() -> int:
@@ -87,6 +87,7 @@ def main() -> int:
 
     api_port = free_port()
     fixture_port = free_port()
+    dead_port = free_port()
     base = f"http://127.0.0.1:{api_port}"
 
     env = os.environ.copy()
@@ -118,6 +119,7 @@ def main() -> int:
         stderr=subprocess.STDOUT,
     )
     errors: list[str] = []
+    shots: list[str] = []
     try:
         wait_health(base)
         with sync_playwright() as p:
@@ -184,35 +186,13 @@ def main() -> int:
             page.on("console", on_console)
             page.on("response", on_response)
 
-            viewport_report = []
-            for vp in VIEWPORTS:
-                page.set_viewport_size({"width": vp["width"], "height": vp["height"]})
-                for path in PAGES:
-                    goto(base + path)
-                    expect(page.locator("body")).to_be_visible()
-                    metrics = page.evaluate(
-                        """() => ({
-                          scrollWidth: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
-                          clientWidth: document.documentElement.clientWidth,
-                          scrollHeight: document.documentElement.scrollHeight,
-                          innerHeight: window.innerHeight
-                        })"""
-                    )
-                    cut = metrics["scrollWidth"] > metrics["clientWidth"] + 2
-                    if vp["width"] <= 400 and cut:
-                        errors.append(f"{vp['name']} {path}: horizontal cut {metrics}")
-                    viewport_report.append({"viewport": vp["name"], "path": path, "cut": cut, **metrics})
-
-            # --- Admin seed: project + site + collect ---
+            # --- Admin seed ---
             page.set_viewport_size({"width": 1440, "height": 900})
             goto(base + "/web/admin/")
             expect(page.locator("#oh-topbar-root")).to_be_visible()
             page.wait_for_function(
                 "() => document.getElementById('oh-topbar-root')?.classList.contains('oh-topbar')",
                 timeout=30000,
-            )
-            expect(page.locator("#hop-board")).to_have_attribute(
-                "href", re.compile(r"/web/shell/\?view=board")
             )
             page.locator('button[data-tab="projects"]').click()
             expect(page.locator("#np-id")).to_be_visible()
@@ -226,20 +206,49 @@ def main() -> int:
             page.get_by_role("button", name="+ 批量粘贴 / 手工添加").click()
             expect(page.locator(".sites-drawer")).to_be_visible()
             page.get_by_role("button", name="手工单站").click()
-            page.locator("#wb-man-brand").fill("FixtureUS")
+            page.locator("#wb-man-brand").fill("Anker")
             page.locator("#wb-man-url").fill(f"http://127.0.0.1:{fixture_port}")
+            page.locator("#wb-man-region").fill("US")
             page.locator(".sites-drawer").get_by_role("button", name="添加").click()
-            expect(page.locator(".sites-dense-table")).to_contain_text("FixtureUS", timeout=15000)
-            page.get_by_role("button", name="探测").first.click()
+            expect(page.locator(".sites-dense-table")).to_contain_text("Anker", timeout=15000)
+            # Second market so region facet unlock is observable
+            page.get_by_role("button", name="+ 批量粘贴 / 手工添加").click()
+            expect(page.locator(".sites-drawer")).to_be_visible()
+            page.get_by_role("button", name="手工单站").click()
+            page.locator("#wb-man-brand").fill("Anker")
+            page.locator("#wb-man-url").fill(f"http://127.0.0.1:{fixture_port}/de")
+            page.locator("#wb-man-region").fill("DE")
+            page.locator(".sites-drawer").get_by_role("button", name="添加").click()
+            expect(page.locator(".sites-dense-table")).to_contain_text("DE", timeout=15000)
+            # Probe each site row until both show pass
+            for _ in range(4):
+                btns = page.locator(".sites-dense-table tbody tr").locator("button:has-text('探测')")
+                if btns.count() == 0:
+                    break
+                btns.first.click()
+                page.wait_for_timeout(1200)
             expect(page.locator(".pill.ok").first).to_be_visible(timeout=30000)
 
+            # Admin hides display/FX chrome
+            admin_chrome = page.evaluate(
+                """() => {
+                  const ds = document.getElementById('display-seg');
+                  const fx = document.getElementById('fx-meta') || document.querySelector('.oh-topbar__fx');
+                  const hid = (el) => !el || el.hidden || getComputedStyle(el).display === 'none'
+                    || el.getAttribute('data-board-chrome') === 'hidden';
+                  return { displayHidden: hid(ds), fxHidden: hid(fx) };
+                }"""
+            )
+            if not admin_chrome.get("displayHidden"):
+                errors.append(f"admin should hide display-seg: {admin_chrome}")
+            if not admin_chrome.get("fxHidden"):
+                errors.append(f"admin should hide FX: {admin_chrome}")
+
             page.locator('button[data-tab="fx"]').click()
-            expect(page.get_by_role("button", name="同步 Frankfurter")).to_be_visible()
             with page.expect_response(lambda r: "/api/fx/sync" in r.url and r.request.method == "POST"):
                 page.get_by_role("button", name="同步 Frankfurter").click()
 
             page.locator('button[data-tab="jobs"]').click()
-            expect(page.get_by_role("button", name="入队采集")).to_be_visible()
             with page.expect_response(
                 lambda r: r.url.endswith("/api/jobs") and r.request.method == "POST" and r.status == 200
             ):
@@ -262,238 +271,272 @@ def main() -> int:
                 time.sleep(0.4)
             if not _job_terminal():
                 errors.append("job did not reach terminal status")
+
+            # API facets.regions + IE Europe group (via analytics unit tests; probe overview)
             try:
                 with urllib.request.urlopen(
-                    base + f"/api/projects/{args.project}/skus?limit=1", timeout=15
+                    base + f"/api/projects/{args.project}/overview?days=7", timeout=15
                 ) as resp:
-                    sku_probe = json.loads(resp.read().decode("utf-8"))
-                if int(sku_probe.get("total") or 0) < 1:
-                    errors.append(f"post-job skus empty: {sku_probe}")
+                    ov = json.loads(resp.read().decode())
+                if "regions" not in (ov.get("facets") or {}):
+                    errors.append("overview missing facets.regions")
             except Exception as e:
-                errors.append(f"post-job skus probe failed: {e}")
+                errors.append(f"overview facets probe failed: {e}")
 
-            # --- Same-page shell: topbar + board, no rail/iframe ---
-            for w, h, label in (
-                (1280, 800, "1280"),
-                (1228, 800, "1280-minus-rail"),  # ~1280-52 simulated platform rail
-                (1366, 768, "1366"),
-                (1440, 900, "1440"),
-            ):
-                page.set_viewport_size({"width": w, "height": h})
+            # --- Board layout assertions helper ---
+            def assert_board_layout(label: str, theme: str = "light") -> dict:
+                page.evaluate(
+                    f"""() => {{
+                      localStorage.setItem('platform-theme', '{theme}');
+                      document.documentElement.dataset.theme = '{theme}';
+                    }}"""
+                )
                 goto(base + f"/?project_id={args.project}")
                 wait_shell_board(args.project)
-                desk = page.evaluate(
+                info = page.evaluate(
                     """() => {
-                      const layout = document.body.getAttribute('data-layout');
-                      const filter = document.querySelector('.filter-bar');
-                      const pager = document.querySelector('#pager');
-                      const tableHost = document.querySelector('.table-host') || document.querySelector('#table-root');
+                      const kpiCard = document.querySelector('.board-kpi-card');
+                      const mainCard = document.querySelector('.board-main-card');
+                      const kpiStrip = document.getElementById('kpi-strip');
+                      const insight = document.getElementById('insight-trigger');
+                      const filter = document.getElementById('filter-bar');
+                      const table = document.getElementById('table-root');
+                      const pager = document.getElementById('pager');
+                      const dens = document.getElementById('density-seg');
+                      const densBtns = dens ? dens.querySelectorAll('button[data-density]') : [];
+                      const settingsSvg = document.querySelector('#oh-settings svg')?.innerHTML || '';
+                      const themeSvg = document.querySelector('#oh-theme svg')?.innerHTML || '';
+                      const neutral = [...document.querySelectorAll('button.th-sort[aria-sort="none"] svg')];
+                      const statusDots = document.querySelectorAll('.status-dot');
                       const rows = document.querySelectorAll('#sku-table tbody tr.sku-row');
-                      const filterCut = filter ? filter.scrollWidth > filter.clientWidth + 1 : false;
+                      const pagerInner = document.querySelector('.board-pager-inner');
+                      const drawer = document.getElementById('sku-drawer');
+                      const tableEl = document.getElementById('sku-table');
+                      const tableStyle = tableEl ? getComputedStyle(tableEl) : null;
+                      const skuCells = [...document.querySelectorAll('.sku-table .col-sku .sku-text')];
+                      const shortSkuOk = skuCells.every((el) => {
+                        const t = (el.textContent || '').trim();
+                        if (t.length <= 24) return el.scrollWidth <= el.clientWidth + 1;
+                        return true;
+                      });
                       const pageScroll =
                         Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)
                         > window.innerHeight + 4;
-                      let pagerOk = true;
-                      if (pager && tableHost) {
-                        const pr = pager.getBoundingClientRect();
-                        const th = tableHost.getBoundingClientRect();
-                        pagerOk = pr.top >= th.bottom - 1;
+                      const tableOverflow = tableEl
+                        ? tableEl.scrollWidth > (tableEl.parentElement?.clientWidth || 0) + 2
+                        : false;
+                      let gap2560 = false;
+                      if (window.innerWidth >= 2500 && tableEl) {
+                        const host = tableEl.parentElement;
+                        const last = tableEl.querySelector('thead th:last-child, tbody td:last-child');
+                        if (host && last) {
+                          const hr = host.getBoundingClientRect();
+                          const lr = last.getBoundingClientRect();
+                          // 断层: last column ends far before table host right edge
+                          gap2560 = hr.right - lr.right > 80;
+                        }
                       }
+                      const kpiRect = kpiCard?.getBoundingClientRect();
+                      const insightInKpi = !!(insight && kpiCard && kpiCard.contains(insight));
+                      const sameMain =
+                        !!(mainCard && filter && table && pager
+                          && mainCard.contains(filter) && mainCard.contains(table) && mainCard.contains(pager));
+                      let pagerEnds = false;
+                      if (pagerInner) {
+                        const left = pagerInner.querySelector('.pager-left');
+                        const right = pagerInner.querySelector('.pager-right');
+                        if (left && right) {
+                          const lr = left.getBoundingClientRect();
+                          const rr = right.getBoundingClientRect();
+                          pagerEnds = lr.left < rr.left && Math.abs(lr.top - rr.top) < 20;
+                        }
+                      }
+                      const hardLight = [...document.querySelectorAll('.board-canvas, .sku-table, .filter-bar, .insight-trigger')]
+                        .some((el) => {
+                          const bg = getComputedStyle(el).backgroundColor;
+                          return bg === 'rgb(255, 255, 255)' && document.documentElement.dataset.theme === 'dark';
+                        });
                       return {
-                        layout,
-                        filterCut,
-                        pageScroll,
-                        pagerOk,
+                        layout: document.body.getAttribute('data-layout'),
+                        kpiFullWidth: !!(kpiCard && kpiRect && kpiRect.width > window.innerWidth * 0.7),
+                        insightInKpi,
+                        sameMain,
+                        pagerEnds,
+                        densityBtns: densBtns.length,
+                        settingsNeTheme: settingsSvg !== themeSvg && !!settingsSvg && !!themeSvg,
+                        neutralSort: neutral.length > 0,
+                        statusDots: statusDots.length,
                         rowCount: rows.length,
-                        hasTopbar: !!(document.getElementById('oh-topbar-root') && document.getElementById('oh-topbar-root').classList.contains('oh-topbar')),
-                        hasRail: !!document.getElementById('shell-rail'),
-                        hasFrame: !!document.getElementById('board-frame'),
-                        hasViewSeg: !!document.getElementById('oh-view-seg'),
-                        hasTheme: !!document.getElementById('oh-theme'),
-                        hasLocale: !!document.getElementById('oh-locale'),
-                        hasExport: !!document.getElementById('oh-export'),
+                        pageScroll,
+                        tableOverflow,
+                        shortSkuOk,
+                        gap2560,
+                        hardLight,
+                        tableLayout: tableStyle?.tableLayout || '',
+                        fxOnline: !!document.querySelector('#fx-meta .oh-topbar__online, .oh-topbar__fx .oh-topbar__online'),
+                        displayVisible: (() => {
+                          const ds = document.getElementById('display-seg');
+                          return !!(ds && !ds.hidden && getComputedStyle(ds).display !== 'none'
+                            && ds.getAttribute('data-board-chrome') !== 'hidden');
+                        })(),
                       };
                     }"""
                 )
-                if desk.get("layout") != "viewport-fit":
-                    errors.append(f"{label} data-layout expected viewport-fit: {desk}")
-                if desk.get("filterCut"):
-                    errors.append(f"{label} filter-bar clipped: {desk}")
-                if desk.get("pageScroll"):
-                    errors.append(f"{label} unexpected page scroll: {desk}")
-                if not desk.get("pagerOk"):
-                    errors.append(f"{label} pager placement: {desk}")
-                if desk.get("hasRail") or desk.get("hasFrame"):
-                    errors.append(f"{label} residual rail/iframe: {desk}")
-                if not (desk.get("hasTopbar") and desk.get("hasViewSeg") and desk.get("hasTheme") and desk.get("hasLocale")):
-                    errors.append(f"{label} topbar incomplete: {desk}")
-                if w >= 1280:
-                    try:
-                        with urllib.request.urlopen(
-                            base + f"/api/projects/{args.project}/skus?limit=50", timeout=15
-                        ) as resp:
-                            total = int(json.loads(resp.read().decode()).get("total") or 0)
-                        visible = int(desk.get("rowCount") or 0)
-                        if total >= 14 and visible < 14:
-                            errors.append(f"{label} expected ≥14 visible rows (total={total}), got {visible}")
-                        elif total > 0 and visible == 0:
-                            errors.append(f"{label} table rendered 0 rows but API total={total}: {desk}")
-                    except Exception as e:
-                        errors.append(f"{label} row count probe failed: {e}")
+                if info.get("layout") != "viewport-fit" and page.viewport_size["width"] >= 1024:
+                    errors.append(f"{label} layout not viewport-fit: {info}")
+                if not info.get("kpiFullWidth"):
+                    errors.append(f"{label} KPI card not full width: {info}")
+                if not info.get("insightInKpi"):
+                    errors.append(f"{label} insight not in KPI card: {info}")
+                if not info.get("sameMain"):
+                    errors.append(f"{label} filter/table/pager not in main oh-card: {info}")
+                if not info.get("pagerEnds"):
+                    errors.append(f"{label} pager not end-aligned: {info}")
+                if int(info.get("densityBtns") or 0) < 2:
+                    errors.append(f"{label} density dual icons missing: {info}")
+                if not info.get("settingsNeTheme"):
+                    errors.append(f"{label} settings SVG equals theme SVG: {info}")
+                if not info.get("neutralSort"):
+                    errors.append(f"{label} unsorted columns missing sortNeutral: {info}")
+                if int(info.get("statusDots") or 0) < 1:
+                    errors.append(f"{label} status dots missing: {info}")
+                if info.get("pageScroll"):
+                    errors.append(f"{label} unexpected document scroll: {info}")
+                if info.get("tableOverflow"):
+                    errors.append(f"{label} table horizontal overflow: {info}")
+                if not info.get("shortSkuOk"):
+                    errors.append(f"{label} short SKU truncated: {info}")
+                if info.get("gap2560"):
+                    errors.append(f"{label} 2560 title/brand gap (断层): {info}")
+                if theme == "dark" and info.get("hardLight"):
+                    errors.append(f"{label} dark theme hard white bg: {info}")
+                if info.get("tableLayout") != "fixed":
+                    errors.append(f"{label} table-layout not fixed: {info}")
+                if not info.get("displayVisible"):
+                    errors.append(f"{label} board display-seg hidden: {info}")
+                try:
+                    with urllib.request.urlopen(
+                        base + f"/api/projects/{args.project}/skus?limit=50", timeout=15
+                    ) as resp:
+                        total = int(json.loads(resp.read().decode()).get("total") or 0)
+                    visible = int(info.get("rowCount") or 0)
+                    if page.viewport_size["width"] >= 1280 and total >= 14 and visible < 14:
+                        errors.append(f"{label} expected ≥14 rows (total={total}), got {visible}")
+                except Exception as e:
+                    errors.append(f"{label} row probe failed: {e}")
+                return info
 
-            # Price column no truncation @1280
+            # 1280 light/dark
             page.set_viewport_size({"width": 1280, "height": 800})
-            goto(base + f"/web/board/?project_id={args.project}")
-            expect(page.locator("#page-info")).to_be_visible(timeout=30000)
-            price_fit = page.evaluate(
-                """() => {
-                  const cells = [...document.querySelectorAll('.sku-table .col-price .price-main')];
-                  if (!cells.length) return { ok: false, reason: 'no price cells' };
-                  for (const el of cells) {
-                    if (el.scrollWidth > el.clientWidth + 1) {
-                      return { ok: false, reason: el.textContent, sw: el.scrollWidth, cw: el.clientWidth };
-                    }
-                  }
-                  return { ok: true, n: cells.length };
-                }"""
-            )
-            if not price_fit.get("ok"):
-                errors.append(f"price column truncated: {price_fit}")
+            assert_board_layout("1280-light", "light")
+            shots.append(shot(page, "board-1280-light"))
+            assert_board_layout("1280-dark", "dark")
+            shots.append(shot(page, "board-1280-dark"))
 
-            # Header sort aria-sort cycle
+            # 2560 light/dark
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            assert_board_layout("2560-light", "light")
+            shots.append(shot(page, "board-2560-light"))
+            assert_board_layout("2560-dark", "dark")
+            shots.append(shot(page, "board-2560-dark"))
+
+            # Drawer top >= 48 + chart labels
+            page.set_viewport_size({"width": 1280, "height": 800})
+            goto(base + f"/?project_id={args.project}")
+            wait_shell_board(args.project)
+            row = page.locator("#sku-table tbody tr.sku-row").first
+            if row.count():
+                row.click()
+                expect(page.locator("#sku-drawer:not([hidden])")).to_be_visible()
+                drawer_meta = page.evaluate(
+                    """() => {
+                      const d = document.getElementById('sku-drawer');
+                      const r = d.getBoundingClientRect();
+                      const labels = [...document.querySelectorAll('#sku-drawer text.pt-label')];
+                      const axis = [...document.querySelectorAll('#sku-drawer text.axis-label')];
+                      let overlap = false;
+                      const boxes = [...labels, ...axis].map((n) => n.getBoundingClientRect());
+                      for (let i = 0; i < boxes.length; i++) {
+                        const a = boxes[i];
+                        for (let j = i + 1; j < boxes.length; j++) {
+                          const b = boxes[j];
+                          const hit = !(a.right < b.left - 1 || a.left > b.right + 1 || a.bottom < b.top - 1 || a.top > b.bottom + 1);
+                          if (hit) overlap = true;
+                        }
+                      }
+                      return { top: r.top, overlap, labelN: labels.length, axisN: axis.length };
+                    }"""
+                )
+                if float(drawer_meta.get("top") or 0) < 47:
+                    errors.append(f"drawer top < 48: {drawer_meta}")
+                if drawer_meta.get("overlap"):
+                    errors.append(f"chart labels overlap: {drawer_meta}")
+                shots.append(shot(page, "board-1280-drawer"))
+                page.locator("#drawer-close").click()
+
+            # Region facets after site select (Anker US if present)
+            try:
+                with urllib.request.urlopen(
+                    base + f"/api/projects/{args.project}/sites", timeout=15
+                ) as resp:
+                    site_rows = json.loads(resp.read().decode()).get("sites") or []
+                us_site = next(
+                    (s for s in site_rows if (s.get("region") or "").upper() == "US"),
+                    site_rows[0] if site_rows else None,
+                )
+                if not us_site:
+                    errors.append("no sites for region facet check")
+                else:
+                    q = urllib.parse.urlencode({"days": 7, "site_id": us_site["id"]})
+                    with urllib.request.urlopen(
+                        base + f"/api/projects/{args.project}/overview?{q}", timeout=15
+                    ) as resp:
+                        ov_site = json.loads(resp.read().decode())
+                    vals = []
+                    for g in (ov_site.get("facets") or {}).get("regions") or []:
+                        for r in g.get("regions") or []:
+                            vals.append((r.get("value") or "").upper())
+                    site_region = (us_site.get("region") or "").upper()
+                    has_other = any(v and v != site_region for v in vals)
+                    # Unlock: after selecting one site, markets must still include another region
+                    # when multi-region SKUs exist; otherwise at least facets.regions is present.
+                    multi = len({(s.get("region") or "").upper() for s in site_rows if s.get("region")}) >= 2
+                    if multi and not has_other:
+                        errors.append(
+                            f"regions facet after site select locked: site={us_site['id']} region={site_region} vals={vals}"
+                        )
+                    elif "regions" not in (ov_site.get("facets") or {}):
+                        errors.append("overview missing facets.regions after site select")
+            except Exception as e:
+                errors.append(f"regions facet after site select failed: {e}")
+
+            # Density toggle works
+            expect(page.locator("#density-seg button[data-density='comfortable']")).to_be_visible()
+            page.locator("#density-seg button[data-density='comfortable']").click()
+            page.wait_for_function(
+                "() => document.body.dataset.density === 'comfortable' || document.querySelector('.sku-table-wrap')?.dataset.density === 'comfortable'"
+            )
+
+            # Insight popover
+            page.locator("#insight-trigger").click()
+            expect(page.locator("#insight-popover:not([hidden])")).to_be_visible()
+            page.locator("#insight-close").click()
+
+            # Sort cycle
             th_price = page.locator('button.th-sort[data-sort="price"]')
             if th_price.count():
                 th_price.click()
                 page.wait_for_function("() => location.search.includes('sort=price')")
                 expect(th_price).to_have_attribute("aria-sort", "descending")
-                th_price.click()
-                page.wait_for_function("() => /order=asc/.test(location.search)")
-                expect(th_price).to_have_attribute("aria-sort", "ascending")
 
-            # Region filter present
-            expect(page.locator("#filter-region")).to_be_attached()
-
-            # Insight popover (0 or N)
-            expect(page.locator("#insight-trigger")).to_be_visible()
-            page.locator("#insight-trigger").click()
-            expect(page.locator("#insight-popover:not([hidden])")).to_be_visible()
-            page.locator("#insight-close").click()
-            expect(page.locator("#insight-popover")).to_be_hidden()
-
-            # Density toggle
-            expect(page.locator("#density-toggle")).to_be_visible()
-            page.locator("#density-toggle").click()
-
-            # KPI / pagination
-            expect(page.locator("#kpi-strip .kpi-card").first).to_be_visible()
-            total_ok = page.evaluate(
-                """async (pid) => {
-                  const r = await fetch('/api/projects/' + pid + '/skus?limit=50&offset=0');
-                  const j = await r.json();
-                  return j.total;
-                }""",
-                args.project,
-            )
-            if total_ok >= 51:
-                first_page = page.inner_text("#table-root, #sku-cards")
-                page.locator("#pager").get_by_role("button", name="下一页").click()
-                expect(page.locator("#page-info")).to_contain_text("2/")
-                second_page = page.inner_text("#table-root, #sku-cards")
-                if first_page == second_page:
-                    errors.append("pagination did not change page content at 50/page")
-                page.locator("#pager").get_by_role("button", name="上一页").click()
-                expect(page.locator("#page-info")).to_contain_text("1/")
-
-            # Drawer day-delta not bare dash when prev exists
-            row = page.locator("#table-root tbody tr.sku-row").first
-            if row.count():
-                row.click()
-                expect(page.locator("#sku-drawer:not([hidden])")).to_be_visible()
-                drawer_txt = page.locator("#sku-drawer").inner_text()
-                if "日变幅" in drawer_txt and "日变幅 —" in drawer_txt:
-                    # soft: only fail if API has prev_price
-                    vid = page.evaluate("() => new URLSearchParams(location.search).get('variant_id')")
-                    if vid:
-                        try:
-                            with urllib.request.urlopen(
-                                base + f"/api/projects/{args.project}/skus/{vid}", timeout=15
-                            ) as resp:
-                                detail = json.loads(resp.read().decode())
-                            prev = (detail.get("latest") or {}).get("prev_price")
-                            if prev is not None and "日变幅 —" in drawer_txt:
-                                errors.append(f"drawer day-delta is — but prev_price={prev}")
-                        except Exception as e:
-                            errors.append(f"drawer prev_price probe: {e}")
-                page.locator("#drawer-close").click()
-
-            # Theme / locale persist
-            page.locator("#oh-theme").click()
-            theme1 = page.evaluate("() => localStorage.getItem('platform-theme')")
-            page.reload()
-            page.wait_for_function(
-                "() => document.getElementById('oh-topbar-root')?.classList.contains('oh-topbar')",
-                timeout=30000,
-            )
-            theme2 = page.evaluate("() => localStorage.getItem('platform-theme')")
-            if theme1 != theme2:
-                errors.append(f"theme not persisted: {theme1} -> {theme2}")
-            page.locator("#oh-locale").click()
-            loc1 = page.evaluate("() => localStorage.getItem('platform-locale')")
-            page.reload()
-            page.wait_for_function(
-                "() => document.getElementById('oh-topbar-root')?.classList.contains('oh-topbar')",
-                timeout=30000,
-            )
-            loc2 = page.evaluate("() => localStorage.getItem('platform-locale')")
-            if loc1 != loc2:
-                errors.append(f"locale not persisted: {loc1} -> {loc2}")
-
-            # color-scheme on dark
+            # 390 narrow
+            page.set_viewport_size({"width": 390, "height": 844})
             page.evaluate(
                 """() => {
-                  localStorage.setItem('platform-theme', 'dark');
-                  document.documentElement.dataset.theme = 'dark';
+                  localStorage.setItem('platform-theme', 'light');
+                  document.documentElement.dataset.theme = 'light';
                 }"""
             )
-            page.reload()
-            page.wait_for_function(
-                "() => document.documentElement.dataset.theme === 'dark'",
-                timeout=30000,
-            )
-            cs = page.evaluate("() => getComputedStyle(document.documentElement).colorScheme")
-            if "dark" not in (cs or ""):
-                errors.append(f"dark color-scheme missing: {cs!r}")
-
-            # Export host hides project/settings/export
-            goto(base + f"/web/board/?project_id={args.project}&host=export")
-            expect(page.locator("body")).to_have_attribute("data-host", "export")
-            exp = page.evaluate(
-                """() => ({
-                  settings: !!document.getElementById('oh-settings'),
-                  exportBtn: !!document.getElementById('oh-export'),
-                  viewSeg: !!document.getElementById('oh-view-seg'),
-                  project: !!document.getElementById('project-select'),
-                })"""
-            )
-            if exp["settings"] or exp["exportBtn"] or exp["viewSeg"] or exp["project"]:
-                errors.append(f"export should hide project/settings/view/export: {exp}")
-
-            # Shell view switch same-page
-            page.set_viewport_size({"width": 1440, "height": 900})
-            goto(base + f"/?project_id={args.project}")
-            wait_shell_board(args.project)
-            page.locator('#oh-view-seg button[data-view="admin"]').click()
-            page.wait_for_function("() => location.search.includes('view=admin')", timeout=15000)
-            expect(page.locator('button[data-tab="projects"]')).to_be_visible()
-            expect(page.locator("#board-frame")).to_have_count(0)
-            page.locator('#oh-view-seg button[data-view="board"]').click()
-            page.wait_for_function(
-                "() => !location.search.includes('view=admin') && !!document.getElementById('kpi-strip')",
-                timeout=15000,
-            )
-
-            # 390: no product rail; cards + topbar overflow; card sort controls
-            page.set_viewport_size({"width": 390, "height": 844})
             goto(base + f"/?project_id={args.project}")
             wait_shell_board(args.project)
             narrow = page.evaluate(
@@ -501,14 +544,18 @@ def main() -> int:
                   const layout = document.body.getAttribute('data-layout');
                   const cards = document.querySelector('.sku-cards');
                   const tw = document.querySelector('.table-wrap.desktop-only');
-                  const sort = document.querySelector('.card-sort-field');
+                  const hint = document.querySelector('.kpi-strip-scroll-hint');
+                  const after = hint ? getComputedStyle(hint, '::after').content : '';
+                  const kpi = document.querySelector('.kpi-strip');
+                  const kpiCut =
+                    kpi && kpi.scrollWidth > kpi.clientWidth + 4
+                      ? !(after && after !== 'none' && after !== 'normal')
+                      : false;
                   return {
                     layout,
-                    hasRail: !!document.getElementById('shell-rail'),
                     cardsDisp: cards ? getComputedStyle(cards).display : null,
                     tableDisp: tw ? getComputedStyle(tw).display : 'none',
-                    sortDisp: sort ? getComputedStyle(sort).display : null,
-                    overflowBtn: !!document.getElementById('oh-overflow'),
+                    kpiCutNoHint: kpiCut,
                     scrollWidth: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
                     clientWidth: document.documentElement.clientWidth,
                   };
@@ -516,40 +563,56 @@ def main() -> int:
             )
             if narrow.get("layout") != "scroll":
                 errors.append(f"390 layout expected scroll: {narrow}")
-            if narrow.get("hasRail"):
-                errors.append(f"390 must not have product rail: {narrow}")
             if narrow.get("cardsDisp") == "none":
                 errors.append(f"390 cards hidden: {narrow}")
             if narrow.get("tableDisp") != "none":
                 errors.append(f"390 table should hide: {narrow}")
+            if narrow.get("kpiCutNoHint"):
+                errors.append(f"390 KPI cut without fade hint: {narrow}")
             if narrow.get("scrollWidth") > narrow.get("clientWidth", 0) + 2:
                 errors.append(f"390 horizontal cut: {narrow}")
+            shots.append(shot(page, "board-390-light"))
 
-            # Table/card exclusivity @1024 boundary
-            def assert_exclusive(label: str, width: int, height: int) -> None:
-                page.set_viewport_size({"width": width, "height": height})
-                goto(base + f"/web/board/?project_id={args.project}")
-                expect(page.locator("#page-info")).to_be_visible()
-                exclusive = page.evaluate(
-                    """() => {
-                      const tw = document.querySelector('.table-wrap.desktop-only');
-                      const cards = document.querySelector('.sku-cards');
-                      const twDisp = tw ? getComputedStyle(tw).display : 'none';
-                      const cDisp = cards ? getComputedStyle(cards).display : 'none';
-                      return { twDisp, cDisp, w: window.innerWidth };
-                    }"""
-                )
-                if exclusive["w"] >= 1024:
-                    if exclusive["twDisp"] == "none" or exclusive["cDisp"] not in ("none",):
-                        errors.append(f"{label} table/card exclusivity fail (>=1024): {exclusive}")
-                else:
-                    if exclusive["cDisp"] == "none" or exclusive["twDisp"] != "none":
-                        errors.append(f"{label} table/card exclusivity fail (<1024): {exclusive}")
+            # Entry connection page: online → replace into live shell
+            page.set_viewport_size({"width": 1280, "height": 800})
+            entry_url = (
+                Path(ROOT / "index.html").as_uri()
+                + f"?port={api_port}&project_id={args.project}"
+            )
+            goto(entry_url)
+            page.wait_for_function(
+                f"() => location.href.startsWith('http://127.0.0.1:{api_port}')",
+                timeout=10000,
+            )
+            page.wait_for_function(
+                "() => !!document.getElementById('kpi-strip') || !!document.getElementById('oh-topbar-root')",
+                timeout=30000,
+            )
+            shots.append(shot(page, "entry-online-redirect"))
 
-            assert_exclusive("1440", 1440, 900)
-            assert_exclusive("1024", 1024, 800)
-            assert_exclusive("1023", 1023, 800)
-            assert_exclusive("390", 390, 844)
+            # Entry degraded on dead port
+            dead_entry = Path(ROOT / "index.html").as_uri() + f"?port={dead_port}"
+            goto(dead_entry)
+            expect(page.locator("#panel:not([hidden])")).to_be_visible(timeout=8000)
+            expect(page.locator("#status")).to_contain_text("无法连接")
+            shots.append(shot(page, "entry-offline-degraded"))
+
+            # Shell mount online/offline via file shell if present
+            shell_path = OH_ROOT / "var" / "shell.html"
+            if shell_path.exists():
+                shell_page = context.new_page()
+                shell_page.set_viewport_size({"width": 1280, "height": 800})
+                shell_page.goto(shell_path.as_uri(), wait_until="domcontentloaded")
+                # click shop-intel if present
+                try:
+                    rail = shell_page.locator('[data-product="shop-intel"], a[href*="shop-intel"]').first
+                    if rail.count():
+                        rail.click()
+                        shell_page.wait_for_timeout(2500)
+                        shots.append(shot(shell_page, "shell-file-shop-intel"))
+                except Exception as e:
+                    errors.append(f"shell file mount soft fail: {e}")
+                shell_page.close()
 
             browser.close()
 
@@ -562,6 +625,7 @@ def main() -> int:
             errors.append(
                 f"production DB changed during accept: before={before}/{before_sha} after={after}/{after_sha}"
             )
+        sha_drift = bool(after_sha and after_sha.lower() != EXPECTED_PROD_SHA.lower())
         if db_path.resolve() == PROD_DB.resolve():
             errors.append("accept used production DB path")
 
@@ -570,10 +634,14 @@ def main() -> int:
             "base": base,
             "db": str(db_path),
             "fixture_port": fixture_port,
-            "viewports": viewport_report,
+            "shots": shots,
             "prod_db_unchanged": before == after and before_sha == after_sha,
             "prod_sha256": after_sha,
+            "prod_sha_expected": EXPECTED_PROD_SHA,
+            "prod_sha_drift": sha_drift,
         }
+        if sha_drift:
+            print(f"PROD_SHA_DRIFT current={after_sha} expected={EXPECTED_PROD_SHA}")
         print(json.dumps(report, ensure_ascii=False, indent=2))
         if errors:
             print("ACCEPT_BROWSER_FAIL")

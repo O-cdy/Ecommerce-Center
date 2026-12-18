@@ -794,6 +794,8 @@ class BoardQueryService:
         """Region facet counts ignore the selected region so users can switch areas."""
         f2 = f.normalized()
         f2.regions = []
+        # Ignore selected sites so choosing a site does not lock the market facet.
+        f2.site_ids = []
         cte_sql, cte_args, where_sql, where_args = self._narrow_sku_cte(
             project_id, f2, snap, apply_kpi=False
         )

@@ -13,7 +13,7 @@ ALLOWED_DISPLAY = frozenset({"native", "base"})
 # Light region groups for facets (unmapped → 其他).
 REGION_GROUPS: dict[str, list[str]] = {
     "北美": ["US", "CA", "MX"],
-    "欧洲": ["EU", "GB", "UK", "DE", "FR", "IT", "ES", "NL", "PL", "SE", "CH"],
+    "欧洲": ["EU", "GB", "UK", "DE", "FR", "IT", "ES", "NL", "PL", "SE", "CH", "IE"],
     "亚太": ["JP", "KR", "CN", "TW", "HK", "SG", "AU", "NZ", "IN", "TH", "MY", "ID", "PH", "VN"],
     "拉美与中东非": ["BR", "CL", "AR", "CO", "PE", "AE", "SA", "ZA", "EG", "TR", "IL", "NG"],
 }

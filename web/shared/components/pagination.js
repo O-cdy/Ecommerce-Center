@@ -4,16 +4,20 @@ export function renderPagination(root, { total = 0, limit = 50, offset = 0, onCh
   clear(root);
   const page = Math.floor(offset / limit) + 1;
   const pages = Math.max(1, Math.ceil(total / limit));
-  const wrap = el("div", { className: "pager" });
+  const wrap = el("div", { className: "pager board-pager-inner" });
+
+  const left = el("div", { className: "pager-left" });
   const size = el(
     "select",
     {
+      "aria-label": "每页条数",
       onChange: (e) => onChange({ limit: Number(e.target.value), offset: 0 }),
     },
     [50, 100, 200].map((n) => el("option", { value: String(n), selected: limit === n, text: String(n) }))
   );
-  wrap.append(
-    el("label", {}, [el("span", { text: "每页 " }), size]),
+  left.append(el("label", {}, [el("span", { text: "每页 " }), size]));
+
+  const right = el("div", { className: "pager-right" }, [
     el("button", {
       type: "button",
       className: "btn wide",
@@ -28,7 +32,9 @@ export function renderPagination(root, { total = 0, limit = 50, offset = 0, onCh
       disabled: offset + limit >= total,
       text: "下一页",
       onClick: () => onChange({ offset: offset + limit }),
-    })
-  );
+    }),
+  ]);
+
+  wrap.append(left, right);
   root.appendChild(wrap);
 }

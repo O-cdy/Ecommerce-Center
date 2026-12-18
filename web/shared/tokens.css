@@ -29,6 +29,13 @@ html[data-theme="system"] {
   --si-topbar: var(--topbar-h, 48px);
   --si-topbar-h: var(--topbar-h, 48px);
   --si-font: var(--font);
+  --si-kpi-divider: var(--kpi-divider);
+  --si-insight-warm: var(--insight-warm);
+  --si-insight-warm-bg: var(--insight-warm-bg);
+  --si-thead-bg: var(--thead-bg);
+  --si-status-ok: var(--status-ok);
+  --si-status-muted: var(--status-muted);
+  --si-seg-on: var(--seg-on);
 }
 
 body {

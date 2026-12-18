@@ -5,6 +5,43 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 12px;
+  box-shadow: none;
+}
+
+.oh-seg,
+.oh-density-seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 10px);
+  overflow: hidden;
+  background: var(--bg);
+  flex: none;
+}
+
+.oh-seg button,
+.oh-density-seg button {
+  width: var(--icon-btn, 32px);
+  height: var(--icon-btn, 32px);
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.oh-seg button[aria-pressed="true"],
+.oh-density-seg button[aria-pressed="true"] {
+  background: var(--seg-on, var(--nav-on));
+  color: var(--accent);
+}
+
+.oh-seg button svg,
+.oh-density-seg button svg {
+  width: 16px;
+  height: 16px;
 }
 
 .oh-pill {

@@ -6,7 +6,7 @@ function weight(e) {
   return 1;
 }
 
-function ensurePopover() {
+function ensurePopoverNode() {
   let pop = document.getElementById("insight-popover");
   if (pop) return pop;
   pop = el("div", {
@@ -20,38 +20,26 @@ function ensurePopover() {
   return pop;
 }
 
-function closePopover() {
+export function closeInsightPopover() {
   const pop = document.getElementById("insight-popover");
   if (pop) pop.hidden = true;
   document.getElementById("insight-trigger")?.setAttribute("aria-expanded", "false");
 }
 
 /**
- * Insight as a compact trigger + fixed body popover (not clipped by overflow:hidden panes).
+ * Body-level fixed popover only (trigger lives inside KPI strip).
  */
-export function renderInsightStrip(
-  root,
-  { insight = {}, open = false, title = "异动", onToggle, onOpenVariant } = {}
-) {
-  clear(root);
+export function ensureInsightPopover({
+  open = false,
+  insight = {},
+  title = "异动",
+  onToggle,
+  onOpenVariant,
+} = {}) {
   const events = insight.events || [];
   const total = events.length;
   const show = [...events].sort((a, b) => weight(b) - weight(a)).slice(0, 8);
-
-  const trigger = el("button", {
-    type: "button",
-    className: "insight-trigger" + (total ? "" : " is-empty"),
-    id: "insight-trigger",
-    "aria-expanded": String(Boolean(open)),
-    "aria-haspopup": "dialog",
-    disabled: false,
-    text: total ? `${total} 条异动` : "0 条异动",
-    title: total ? `窗口内异动 ${total} 条` : "暂无异动",
-    onClick: () => onToggle && onToggle(!open),
-  });
-  root.appendChild(trigger);
-
-  const pop = ensurePopover();
+  const pop = ensurePopoverNode();
   pop.hidden = !open;
   clear(pop);
 
@@ -79,11 +67,7 @@ export function renderInsightStrip(
             type: "button",
             className: "linkish",
             text: `${e.event_type || ""} · ${e.brand || ""} · ${e.title || e.variant_id || ""}`,
-            onClick: () => {
-              if (e.variant_id && onOpenVariant) onOpenVariant(e.variant_id);
-              closePopover();
-              onToggle && onToggle(false);
-            },
+            onClick: () => e.variant_id && onOpenVariant && onOpenVariant(e.variant_id),
           }),
         ])
       );
@@ -97,10 +81,10 @@ export function renderInsightStrip(
     );
   }
 
-  // One-shot outside / ESC handlers while open
   if (open) {
+    const trigger = document.getElementById("insight-trigger");
     const onDoc = (ev) => {
-      if (pop.contains(ev.target) || trigger.contains(ev.target)) return;
+      if (pop.contains(ev.target) || (trigger && trigger.contains(ev.target))) return;
       onToggle && onToggle(false);
     };
     const onKey = (ev) => {
@@ -112,3 +96,6 @@ export function renderInsightStrip(
     }, 0);
   }
 }
+
+/** @deprecated KPI strip owns the trigger; kept for import compatibility. */
+export function renderInsightStrip() {}

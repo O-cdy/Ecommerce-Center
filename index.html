@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>shop-intel</title>
 <style>
+  :root { color-scheme: light dark; }
   html { overflow-x: hidden; }
   body {
     margin: 0;
@@ -13,34 +14,139 @@
     color: #1c2430;
     font: 16px/1.55 "Segoe UI", "Microsoft YaHei", sans-serif;
   }
+  @media (prefers-color-scheme: dark) {
+    body { background: #0f141b; color: #e7eef6; }
+    .card { background: #161d27; border-color: #243041; }
+    .muted { color: #9aa8b8; }
+    code { background: #1b2531; }
+    .btn { background: #1b2531; color: #e7eef6; border-color: #243041; }
+    .btn.primary { background: #7aa2ff; color: #0f141b; border-color: transparent; }
+  }
   main {
     box-sizing: border-box;
     min-height: 100dvh;
     padding: 28px 20px 40px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
   }
-  h1 { margin: 0 0 8px; font-size: 28px; font-weight: 650; }
-  .status { margin: 0 0 20px; color: #9a3412; font-weight: 650; }
-  section { max-width: 40rem; margin: 0 0 18px; }
-  h2 { margin: 0 0 6px; font-size: 16px; }
-  p { margin: 0; }
+  .card {
+    width: min(40rem, 100%);
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 20px 22px;
+  }
+  h1 { margin: 0 0 8px; font-size: 24px; font-weight: 650; }
+  .status { margin: 0 0 16px; font-weight: 650; }
+  .status.ok { color: #15803d; }
+  .status.bad { color: #b45309; }
+  .muted { color: #6b7785; font-size: 14px; }
+  pre, code {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 13px;
+  }
+  code {
+    display: block;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #eef2f7;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .btn {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #fff;
+    color: #1c2430;
+    font: inherit;
+    padding: 8px 12px;
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .btn.primary { background: #2563eb; color: #fff; border-color: transparent; }
+  #panel[hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
-  <h1>shop-intel</h1>
-  <p class="status">服务未启用</p>
-  <section>
-    <h2>这是离线入口</h2>
-    <p>这一页只说明怎么启动，以及服务没起来时你会看到什么。它不是看板，也不是管理后台。</p>
-  </section>
-  <section>
-    <h2>怎么启动</h2>
-    <p>服务打算听在 127.0.0.1:8767。可执行的启动命令还没有，现在不去连接这个地址。</p>
-  </section>
-  <section>
-    <h2>服务不可用时</h2>
-    <p>你看到的就是这一页。已保存的数据不会显示在这里，因为这一页不读取数据库。</p>
-  </section>
+  <div class="card" id="panel" hidden>
+    <h1>shop-intel</h1>
+    <p class="status bad" id="status">正在连接本机服务…</p>
+    <p class="muted" id="detail">探测 <code id="health-url" style="display:inline;padding:2px 6px"></code></p>
+    <p class="muted" style="margin-top:12px">若服务未启动，在仓库根执行：</p>
+    <code>cd products/shop-intel &amp;&amp; python -m app.main</code>
+    <div class="actions">
+      <button type="button" class="btn primary" id="retry">重试</button>
+      <a class="btn" id="open-tab" href="#" target="_blank" rel="noopener">新标签打开</a>
+    </div>
+    <p class="muted" style="margin-top:12px" id="auto">将在数秒后自动重试。</p>
+  </div>
 </main>
+<script>
+(function () {
+  var DEFAULT_PORT = 8767;
+  var params = new URLSearchParams(location.search);
+  var portRaw = params.get("port");
+  var port = DEFAULT_PORT;
+  if (portRaw != null && portRaw !== "") {
+    var n = Number(portRaw);
+    if (Number.isInteger(n) && n >= 1 && n <= 65535) port = n;
+  }
+  var base = "http://127.0.0.1:" + port;
+  var healthUrl = base + "/api/health";
+  var qs = location.search || "";
+  var target = base + "/" + (qs ? qs : "");
+
+  var panel = document.getElementById("panel");
+  var statusEl = document.getElementById("status");
+  var healthEl = document.getElementById("health-url");
+  var openTab = document.getElementById("open-tab");
+  var retryBtn = document.getElementById("retry");
+  var autoEl = document.getElementById("auto");
+  healthEl.textContent = healthUrl;
+  openTab.href = target;
+
+  var timer = null;
+  function schedule() {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(probe, 4000);
+  }
+
+  function showDegraded(msg) {
+    panel.hidden = false;
+    statusEl.className = "status bad";
+    statusEl.textContent = msg || "本机服务未就绪";
+    autoEl.textContent = "将在约 4 秒后自动重试。";
+    schedule();
+  }
+
+  function probe() {
+    var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var to = setTimeout(function () { if (ctrl) ctrl.abort(); }, 1500);
+    var opts = { mode: "no-cors", cache: "no-store" };
+    if (ctrl) opts.signal = ctrl.signal;
+    fetch(healthUrl, opts)
+      .then(function () {
+        clearTimeout(to);
+        // no-cors opaque success means TCP reached; navigate same frame
+        location.replace(target);
+      })
+      .catch(function () {
+        clearTimeout(to);
+        showDegraded("无法连接 " + base + "（服务未启动或端口不对）");
+      });
+  }
+
+  retryBtn.addEventListener("click", function () {
+    if (timer) clearTimeout(timer);
+    statusEl.textContent = "正在重试…";
+    probe();
+  });
+
+  probe();
+})();
+</script>
 </body>
 </html>

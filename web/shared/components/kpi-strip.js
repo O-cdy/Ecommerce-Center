@@ -1,5 +1,7 @@
 import { clear, el } from "../dom.js";
 import { formatMoney } from "../format.js";
+import { iconHtml } from "/web/vendor/oh/icons.js";
+import { ensureInsightPopover, closeInsightPopover } from "./insight-strip.js";
 
 const CARDS = [
   { key: "down", label: "降价", tone: "down" },
@@ -9,9 +11,27 @@ const CARDS = [
   { key: "new", label: "新品", tone: "new" },
 ];
 
-export function renderKpiStrip(root, { kpi = {}, active = "", onSelect, fxBase = "USD", excluded = 0 } = {}) {
+/**
+ * Full-width KPI row with insight trigger on the right (same line, no wrap).
+ */
+export function renderKpiStrip(
+  root,
+  {
+    kpi = {},
+    active = "",
+    onSelect,
+    fxBase = "USD",
+    excluded = 0,
+    insight = {},
+    insightOpen = false,
+    insightTitle = "当前筛选异动",
+    onInsightToggle,
+    onOpenVariant,
+  } = {}
+) {
   clear(root);
   const strip = el("div", { className: "kpi-strip", role: "list", id: "kpi-strip-row" });
+
   for (const c of CARDS) {
     const pressed = active === c.key;
     strip.appendChild(
@@ -32,14 +52,42 @@ export function renderKpiStrip(root, { kpi = {}, active = "", onSelect, fxBase =
       )
     );
   }
-  strip.appendChild(
-    el("div", { className: "kpi-card meta" }, [
-      el("div", { className: "kpi-label", text: `均价(${fxBase})` }),
-      el("div", { className: "kpi-value", text: formatMoney(kpi.avg_price_base, fxBase) }),
-    ])
-  );
+
+  const avgChildren = [
+    el("div", { className: "kpi-label", text: `均价(${fxBase})` }),
+    el("div", { className: "kpi-value", text: formatMoney(kpi.avg_price_base, fxBase) }),
+  ];
   if (excluded > 0) {
-    strip.appendChild(el("div", { className: "kpi-badge", text: `已剔除异常价 ${excluded}` }));
+    avgChildren.push(el("div", { className: "kpi-excluded", text: `剔除异常 ${excluded}` }));
   }
+  strip.appendChild(el("div", { className: "kpi-card meta", role: "listitem" }, avgChildren));
+
+  const events = insight.events || [];
+  const total = events.length;
+  const insightBtn = el("button", {
+    type: "button",
+    className: "insight-trigger" + (total ? "" : " is-empty"),
+    id: "insight-trigger",
+    "aria-expanded": String(Boolean(insightOpen)),
+    "aria-haspopup": "dialog",
+    title: total ? `窗口内异动 ${total} 条` : "暂无异动",
+    onClick: () => onInsightToggle && onInsightToggle(!insightOpen),
+  });
+  insightBtn.innerHTML = `${iconHtml("bell")}<span>${total} 条异动</span><span class="insight-caret" aria-hidden="true">▾</span>`;
+  strip.appendChild(insightBtn);
+
   root.appendChild(strip);
+  root.classList.add("kpi-strip-scroll-hint");
+
+  ensureInsightPopover({
+    open: insightOpen,
+    insight,
+    title: insightTitle,
+    onToggle: onInsightToggle,
+    onOpenVariant: (id) => {
+      closeInsightPopover();
+      onInsightToggle && onInsightToggle(false);
+      onOpenVariant && onOpenVariant(id);
+    },
+  });
 }

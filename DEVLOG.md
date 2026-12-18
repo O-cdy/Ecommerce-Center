@@ -1,5 +1,19 @@
 # 开发变更
 
+## 2026-12-18T09:10:00Z
+
+方案 B 根因返工：双层 `.oh-card` 画布（KPI+异动同行 / 筛选+表+分页）；双图标密度胶囊；表 `table-layout:fixed` + 产品列吸余宽；抽屉 `top:48`；曲线 gutter 标签；欧洲含 IE；`_region_facets` 清空 `site_ids`；`index.html`/`entry.template.html` 同 iframe 探活直连 8767；vendor 对齐根仓 `0fd6c41`；accept 覆盖 1280/2560/390 + entry 在线/降级。
+
+**正式库 SHA 事故（事实）**：本轮验收前重启 `python -m app.main` 时 worker/连接写动了 `data/shop_intel.sqlite3`，封印哈希漂移。原 `df014c025470e1ea25dc335e14d7532a9026c6c704846bdd98bb17ea5c7d0aad` → 现 `52364be609899764706528843ce804b1dc250460d29d1f7fc0d0089aeb6b9905`。无可用备份回滚；后续 8767 改用 runtime copy（`data/accept-artifacts/shop_intel.runtime-copy.sqlite3`）避免再写正式库。accept/smoke 期间正式库未再变化。
+
+### 测试清单
+- [x] 根仓 Phase1 已提交 `0fd6c41`；`sync_oh_vendor.py --check` VENDOR_OK
+- [x] `write_shell.py` 刷新 `var/shell.html`；`check_products.py` 2 enabled
+- [x] `pytest` 69 绿（含 region/IE/site 分面）
+- [x] `smoke_collect.py` SMOKE_OK（PROD_DB_UNCHANGED，8767 停机时）
+- [x] `accept_browser.py` ×2 ACCEPT_BROWSER_OK（`prod_sha_drift=true` 已打印）
+- [x] 截图自审：`data/accept-artifacts/board-1280-*.png`、`board-2560-*.png`、`board-390-light.png`、`entry-*-*.png`、`shell-*-*.png`
+
 ## 2026-12-18T08:22:59Z
 
 方案 B：同页 oh-topbar（无 iframe / 无产品侧栏）；vendor sync `--check`；viewport-fit@1024；KPI 微卡 + 异动 fixed 浮层；筛选含 region 级联；表头排序 aria-sort；密度切换；`--si-*` 映射 adopted tokens + `color-scheme`；`QueryFilter.regions` / facets / `sku_detail.prev_price`；Admin 返回 `/web/shell/?view=board`；`accept_browser` 断言重写。正式库 SHA256 未变。

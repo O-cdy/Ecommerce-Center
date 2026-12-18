@@ -77,6 +77,7 @@ async function boot() {
     view = next;
     writeView(view, projectId);
     topbarApi && topbarApi.setView(view);
+    topbarApi && topbarApi.setBoardChromeVisible(view === "board");
     viewRoot.innerHTML = "";
     if (boardApi && boardApi.destroy) boardApi.destroy();
     if (adminApi && adminApi.destroy) adminApi.destroy();
@@ -105,8 +106,7 @@ async function boot() {
         host: "shell",
         display: displaySeg.querySelector('[aria-pressed="true"]')?.dataset.display || "native",
         onFxMeta: (text) => {
-          fxBadge.textContent = text || "FX —";
-          topbarApi && topbarApi.setFxText(text);
+          topbarApi && topbarApi.setFxText(text || "FX —");
         },
         onProjectChange: (id) => {
           projectId = id;

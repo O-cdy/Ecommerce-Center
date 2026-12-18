@@ -119,12 +119,33 @@
 }
 
 .oh-topbar__fx {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
   max-width: 28vw;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.oh-topbar__online {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--online, var(--ok));
+  flex: none;
+}
+
+.oh-topbar__fx-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.oh-topbar__fx[hidden],
+#display-seg[hidden] {
+  display: none !important;
 }
 
 .oh-prefs-panel {

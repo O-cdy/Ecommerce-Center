@@ -42,6 +42,7 @@ def test_normalized_keeps_regions():
 def test_region_group_label():
     assert region_group_label("US") == "北美"
     assert region_group_label("DE") == "欧洲"
+    assert region_group_label("IE") == "欧洲"
     assert region_group_label("JP") == "亚太"
     assert region_group_label("ZZ") == "其他"
 
@@ -149,3 +150,16 @@ def test_sku_detail_prev_price(tmp_path):
     latest = detail["latest"]
     assert latest.get("prev_price") is not None
     assert latest["prev_price"] == 2499
+
+
+def test_region_facets_ignore_selected_site(tmp_path):
+    repo, sid_us = _seed(tmp_path)
+    svc = BoardQueryService(repo)
+    ov = svc.overview("p1", QueryFilter(days=7, site_ids=[sid_us]))
+    region_values = []
+    for g in ov["facets"]["regions"]:
+        for r in g.get("regions") or []:
+            region_values.append(r["value"])
+    # US site selected must not lock market to only US
+    assert "DE" in region_values
+    assert "US" in region_values

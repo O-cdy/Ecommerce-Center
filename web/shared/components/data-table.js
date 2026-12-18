@@ -1,34 +1,18 @@
 import { clear, el } from "../dom.js";
 import { formatDateTime, formatDiscount, formatDelta, formatDeltaPct, formatMoney } from "../format.js";
+import { iconHtml } from "/web/vendor/oh/icons.js";
 
-function siteLabel(s, skus) {
+function siteLabel(s) {
   const region = (s.region || "").trim();
-  const domain = shortDomain(s.base_url);
-  if (!region) return domain || "—";
-  const same = (skus || []).filter(
-    (x) => (x.brand || "") === (s.brand || "") && (x.region || "") === region && x.site_id !== s.site_id
-  );
-  if (same.length && domain) return `${region} · ${domain}`;
-  return region;
+  if (region) return region;
+  let u = (s.base_url || "").trim();
+  if (!u) return "—";
+  if (u.includes("://")) u = u.split("://", 2)[1];
+  u = u.split("/", 1)[0].split("@").pop() || "";
+  if (u.startsWith("www.")) u = u.slice(4);
+  return u || "—";
 }
 
-function shortDomain(baseUrl) {
-  let s = (baseUrl || "").trim();
-  if (!s) return "";
-  if (s.includes("://")) s = s.split("://", 2)[1];
-  s = s.split("/", 1)[0].split("@").pop() || "";
-  if (s.startsWith("www.")) s = s.slice(4);
-  return s;
-}
-
-const SORTABLE = {
-  price: "价格",
-  delta: "日变幅",
-  discount: "折扣",
-  updated_at: "采集",
-};
-
-/** Cycle: desc → asc → default (updated_at desc). */
 export function nextSortState(col, curSort, curOrder) {
   if (curSort !== col) return { sort: col, order: "desc" };
   if (curOrder === "desc") return { sort: col, order: "asc" };
@@ -52,15 +36,15 @@ export function renderDataTable(
   const table = el("table", { className: "sku-table", id: "sku-table" });
 
   const heads = [
-    ["产品", null],
-    ["SKU", null],
-    ["品牌", null],
-    ["站点", null],
-    ["价格", "price"],
-    ["日变幅", "delta"],
-    ["折扣", "discount"],
-    ["状态", null],
-    ["采集", "updated_at"],
+    ["产品", null, "col-title"],
+    ["SKU", null, "col-sku"],
+    ["品牌", null, "col-brand"],
+    ["站点", null, "col-site"],
+    ["价格", "price", "col-price"],
+    ["日变幅", "delta", "col-delta"],
+    ["折扣", "discount", "col-discount"],
+    ["状态", null, "col-avail"],
+    ["采集", "updated_at", "col-captured"],
   ];
 
   const thead = el(
@@ -70,24 +54,20 @@ export function renderDataTable(
       el(
         "tr",
         {},
-        heads.map(([label, col]) => {
-          if (!col) return el("th", { text: label, scope: "col" });
+        heads.map(([label, col, cls]) => {
+          if (!col) return el("th", { text: label, scope: "col", className: cls });
           const as = ariaSort(col, sort, order);
           const btn = el("button", {
             type: "button",
             className: "th-sort",
             "data-sort": col,
             "aria-sort": as,
-            text: label + (as === "ascending" ? " ↑" : as === "descending" ? " ↓" : ""),
             onClick: () => onSort && onSort(nextSortState(col, sort, order)),
-            onKeyDown: (e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onSort && onSort(nextSortState(col, sort, order));
-              }
-            },
           });
-          return el("th", { scope: "col", "aria-sort": as }, [btn]);
+          const icon =
+            as === "ascending" ? "sortAsc" : as === "descending" ? "sortDesc" : "sortNeutral";
+          btn.innerHTML = `<span>${label}</span>${iconHtml(icon)}`;
+          return el("th", { scope: "col", "aria-sort": as, className: cls }, [btn]);
         })
       ),
     ]
@@ -102,16 +82,15 @@ export function renderDataTable(
       const cur = display === "base" ? fxBase : s.currency;
       const compare =
         display === "base"
-          ? s.compare_at_price != null && s.price
-            ? s.price_base != null && s.price
-              ? (s.compare_at_price / s.price) * s.price_base
-              : null
+          ? s.compare_at_price != null && s.price && s.price_base != null
+            ? (s.compare_at_price / s.price) * s.price_base
             : null
           : s.compare_at_price;
       const flags = (s.anomaly_flags || []).join(",");
       const pct = formatDeltaPct(s.price, s.prev_price);
       const absTip = formatDelta(s.delta_native, s.currency);
       const open = () => onOpen && onOpen(s.variant_id);
+      const avail = Boolean(s.available);
 
       const skuCell = el("td", { className: "col-sku" }, [
         el("span", { className: "sku-text", text: s.sku || "—", title: s.sku || "" }),
@@ -128,6 +107,14 @@ export function renderDataTable(
               },
             })
           : null,
+      ]);
+
+      const status = el("td", { className: "col-avail" }, [
+        el("span", {
+          className: "status-dot " + (avail ? "ok" : "muted"),
+          "aria-hidden": "true",
+        }),
+        el("span", { text: avail ? "可售" : "缺货" }),
       ]);
 
       const tr = el(
@@ -151,7 +138,7 @@ export function renderDataTable(
           ]),
           skuCell,
           el("td", { className: "col-brand", text: s.brand || "—" }),
-          el("td", { className: "col-site", text: siteLabel(s, skus) }),
+          el("td", { className: "col-site", text: siteLabel(s) }),
           el("td", { className: "col-price" }, [
             el("div", { className: "price-main", text: formatMoney(price, cur) }),
             compare != null
@@ -164,7 +151,7 @@ export function renderDataTable(
             title: absTip,
           }),
           el("td", { className: "col-discount", text: s.is_valid_promo ? formatDiscount(s.discount_rate) : "—" }),
-          el("td", { className: "col-avail", text: s.available ? "可售" : "缺货" }),
+          status,
           el("td", { className: "col-captured", text: formatDateTime(s.captured_at) }),
         ]
       );
@@ -174,5 +161,4 @@ export function renderDataTable(
   table.append(thead, tbody);
   wrap.appendChild(table);
   root.appendChild(wrap);
-  void SORTABLE;
 }
