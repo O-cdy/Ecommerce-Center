@@ -82,10 +82,14 @@ export async function renderVariantLadder(
         })
       );
     }
-    const list = el("div", { className: "ladder-list", role: "list" });
     const ids = new Set(loaded.map((v) => v.variant_id));
     const needPin = Boolean(currentVariantId && currentLatest && !ids.has(currentVariantId));
     const rows = filtered();
+    const scrollable = total > 6;
+    const list = el("div", {
+      className: "ladder-list" + (scrollable ? " is-scroll" : ""),
+      role: "list",
+    });
 
     if (needPin && !filterQ.trim()) {
       list.appendChild(

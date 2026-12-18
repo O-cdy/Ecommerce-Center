@@ -1,5 +1,13 @@
 # 开发变更
 
+## 2026-12-18T19:45:00Z
+
+`d0bf83c` 实机补修：更多筛选 Portal（`body` + `position:fixed`）消除弹层裁切与筛选栏竖滚动；品牌列 `104px`；跨站 USD 原币不叠双行价；同品规格 `<=6` 不内滚；accept 断言筛选栏无竖滚 + 弹层完整可见；fixture accept 显式 `pop(DISABLE_WORKER)` 避免继承 8767 环境导致采空。
+
+### 测试清单
+- [x] `pytest` 79 绿；`accept_browser.py` ×2 `ACCEPT_BROWSER_OK`
+- [x] 8767 runtime copy + `DISABLE_WORKER`；正式库 SHA=`52364be6…`
+
 ## 2026-12-18T19:30:00Z
 
 产品级 UX/UI 根因重构（基线 `974cead`，ADR `0004-ux-table-drawer-filters`）：

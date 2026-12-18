@@ -33,6 +33,84 @@ function moreFilterCount(state) {
   return n;
 }
 
+/** Portal helpers: panel lives on document.body so filter-bar overflow cannot clip it. */
+let _morePortalCleanup = null;
+
+function positionFilterMorePanel(panel, anchor) {
+  if (!panel || !anchor) return;
+  panel.hidden = false;
+  panel.style.visibility = "hidden";
+  panel.style.left = "0px";
+  panel.style.top = "0px";
+  const pw = Math.max(panel.offsetWidth || 320, 280);
+  const ph = Math.max(panel.offsetHeight || 200, 180);
+  const r = anchor.getBoundingClientRect();
+  let left = r.left;
+  let top = r.bottom + 6;
+  if (left + pw > window.innerWidth - 8) {
+    left = Math.max(8, window.innerWidth - pw - 8);
+  }
+  if (left < 8) left = 8;
+  if (top + ph > window.innerHeight - 8) {
+    top = Math.max(8, r.top - ph - 6);
+  }
+  panel.style.left = `${Math.round(left)}px`;
+  panel.style.top = `${Math.round(top)}px`;
+  panel.style.visibility = "";
+}
+
+function closeFilterMorePortal() {
+  if (_morePortalCleanup) {
+    _morePortalCleanup();
+    _morePortalCleanup = null;
+  }
+  const panel = document.getElementById("filter-more-panel");
+  if (panel) {
+    panel.hidden = true;
+    panel.remove();
+  }
+  const btn = document.getElementById("filter-more");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+function openFilterMorePortal(panel, anchor) {
+  if (_morePortalCleanup) {
+    _morePortalCleanup();
+    _morePortalCleanup = null;
+  }
+  const stale = document.getElementById("filter-more-panel");
+  if (stale && stale !== panel) stale.remove();
+  if (!panel.isConnected) document.body.appendChild(panel);
+  panel.hidden = false;
+  anchor.setAttribute("aria-expanded", "true");
+  positionFilterMorePanel(panel, anchor);
+
+  const onDoc = (ev) => {
+    if (panel.contains(ev.target) || anchor.contains(ev.target)) return;
+    closeFilterMorePortal();
+  };
+  const onKey = (ev) => {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      closeFilterMorePortal();
+      anchor.focus();
+    }
+  };
+  const onResize = () => {
+    if (panel.hidden || !panel.isConnected) return;
+    positionFilterMorePanel(panel, anchor);
+  };
+  // next tick so the opening click does not immediately close
+  setTimeout(() => document.addEventListener("click", onDoc), 0);
+  document.addEventListener("keydown", onKey);
+  window.addEventListener("resize", onResize);
+  _morePortalCleanup = () => {
+    document.removeEventListener("click", onDoc);
+    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("resize", onResize);
+  };
+}
+
 function countriesForMarket(facets, market) {
   const groups = facets.regions || [];
   if (!market) {
@@ -158,17 +236,16 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
 
   const moreN = moreFilterCount(state);
   const moreWrap = el("div", { className: "filter-more-wrap" });
+  // Tear down any previous portal from last paint
+  closeFilterMorePortal();
   const moreBtn = el("button", {
     type: "button",
     className: "btn wide filter-more-btn",
     id: "filter-more",
     "aria-expanded": "false",
+    "aria-haspopup": "dialog",
+    "aria-controls": "filter-more-panel",
     text: moreN ? `更多筛选 (${moreN})` : "更多筛选",
-    onClick: () => {
-      const open = panel.hidden;
-      panel.hidden = !open;
-      moreBtn.setAttribute("aria-expanded", String(open));
-    },
   });
 
   const sitesForSelect = (facets.sites || []).filter((s) => {
@@ -290,14 +367,30 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     )
   );
 
-  const panel = el("div", { className: "filter-more-panel", id: "filter-more-panel", hidden: true }, [
-    el("label", { className: "filter-more-field" }, [el("span", { text: "站点" }), site]),
-    el("label", { className: "filter-more-field" }, [el("span", { text: "库存" }), available]),
-    el("label", { className: "filter-more-field" }, [el("span", { text: "促销" }), promo]),
-    el("label", { className: "filter-more-field" }, [el("span", { text: "USD 价格带" }), priceBand]),
-    el("label", { className: "filter-more-field" }, [el("span", { text: "时间窗" }), days]),
-  ]);
-  moreWrap.append(moreBtn, panel);
+  const panel = el(
+    "div",
+    {
+      className: "filter-more-panel",
+      id: "filter-more-panel",
+      role: "dialog",
+      "aria-label": "更多筛选",
+      hidden: true,
+    },
+    [
+      el("label", { className: "filter-more-field" }, [el("span", { text: "站点" }), site]),
+      el("label", { className: "filter-more-field" }, [el("span", { text: "库存" }), available]),
+      el("label", { className: "filter-more-field" }, [el("span", { text: "促销" }), promo]),
+      el("label", { className: "filter-more-field" }, [el("span", { text: "USD 价格带" }), priceBand]),
+      el("label", { className: "filter-more-field" }, [el("span", { text: "时间窗" }), days]),
+    ]
+  );
+  moreBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const isOpen = panel.isConnected && !panel.hidden;
+    if (isOpen) closeFilterMorePortal();
+    else openFilterMorePortal(panel, moreBtn);
+  });
+  moreWrap.appendChild(moreBtn);
 
   const listView = state.listView === "product" ? "product" : "sku";
   const viewSeg = el("div", {

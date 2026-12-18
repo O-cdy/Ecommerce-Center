@@ -124,7 +124,10 @@ select, input, textarea {
 }
 .ladder-list {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px;
-  max-height: 280px; overflow-x: hidden; overflow-y: auto;
+  max-height: none; overflow-x: hidden; overflow-y: visible;
+}
+.ladder-list.is-scroll {
+  max-height: 280px; overflow-y: auto;
 }
 .ladder-row {
   display: flex; flex-direction: column; gap: 4px; width: 100%; min-width: 0; text-align: left;
@@ -231,12 +234,14 @@ select, input, textarea {
 
 .filter-bar {
   display: flex; flex-wrap: nowrap; gap: 6px; align-items: center;
-  overflow-x: auto; min-height: 36px; max-height: none;
+  overflow-x: auto; overflow-y: hidden; min-height: 36px; max-height: none;
 }
 .filter-more-wrap { position: relative; flex: none; }
+/* Portal: mounted on document.body — fixed, never clipped by filter-bar overflow */
 .filter-more-panel {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: 30;
-  min-width: min(320px, 86vw); padding: 10px; border-radius: 10px;
+  position: fixed; z-index: 60;
+  min-width: min(320px, 86vw); max-width: min(360px, calc(100vw - 16px));
+  padding: 10px; border-radius: 10px;
   border: 1px solid var(--si-line); background: var(--si-surface);
   box-shadow: var(--si-shadow); display: grid; gap: 8px;
 }
@@ -248,7 +253,7 @@ select, input, textarea {
   .filter-bar { flex-wrap: nowrap; }
 }
 @media (max-width: 1023px) {
-  .filter-bar { flex-wrap: wrap; max-height: none; overflow: visible; }
+  .filter-bar { flex-wrap: wrap; max-height: none; overflow-x: auto; overflow-y: hidden; }
 }
 .filter-bar .field.inline { margin: 0; flex: none; white-space: nowrap; }
 .filter-bar .field.inline > span:not(.search-wrap) { display: none; }
@@ -346,7 +351,7 @@ select, input, textarea {
 /* Column widths via <colgroup> + CSS vars (no clamp on th/td — Chromium-safe). */
 :root {
   --si-col-sku: 150px;
-  --si-col-brand: 92px;
+  --si-col-brand: 104px;
   --si-col-site: 56px;
   --si-col-price: 148px;
   --si-col-delta: 72px;

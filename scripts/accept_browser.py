@@ -94,6 +94,8 @@ def main() -> int:
     env = os.environ.copy()
     env["SHOP_INTEL_DB_PATH"] = str(db_path)
     env["SHOP_INTEL_RAW_DIR"] = str(raw_dir)
+    # Ambient shell may have DISABLE_WORKER=1 (8767 runtime copy); fixture accept must collect.
+    env.pop("SHOP_INTEL_DISABLE_WORKER", None)
 
     from scripts.fixture_shop_server import start_server
 
@@ -606,10 +608,63 @@ def main() -> int:
                 shots.append(shot(page, "board-1280-drawer-ladder"))
                 page.locator("#drawer-close").click()
 
-            # Market / country split + chips
+            # Market / country split + chips + more-filter portal
             page.set_viewport_size({"width": 1280, "height": 800})
             goto(base + f"/?project_id={args.project}")
             wait_shell_board(args.project)
+            filter_scroll = page.evaluate(
+                """() => {
+                  const bar = document.getElementById('filter-bar-row')
+                    || document.querySelector('.filter-bar');
+                  if (!bar) return { ok: false, missing: true };
+                  return {
+                    ok: bar.scrollHeight <= bar.clientHeight + 1,
+                    sh: bar.scrollHeight,
+                    ch: bar.clientHeight,
+                    oy: getComputedStyle(bar).overflowY,
+                  };
+                }"""
+            )
+            if not filter_scroll.get("ok"):
+                errors.append(f"filter-bar vertical scrollbar: {filter_scroll}")
+            more_btn = page.locator("#filter-more")
+            if more_btn.count():
+                more_btn.click()
+                page.wait_for_timeout(200)
+                more_portal = page.evaluate(
+                    """() => {
+                      const panel = document.getElementById('filter-more-panel');
+                      const btn = document.getElementById('filter-more');
+                      if (!panel || panel.hidden) return { ok: false, missing: true };
+                      const r = panel.getBoundingClientRect();
+                      const parent = btn && btn.closest('.filter-bar, .filter-bar-host, .board-main-card');
+                      const clipped = parent
+                        ? (() => {
+                            const pr = parent.getBoundingClientRect();
+                            return r.bottom > pr.bottom + 2 || r.top < pr.top - 2;
+                          })()
+                        : false;
+                      // Portal must be on body and fully in viewport
+                      const onBody = panel.parentElement === document.body;
+                      const inView = r.top >= 0 && r.bottom <= window.innerHeight + 1
+                        && r.left >= 0 && r.right <= window.innerWidth + 1;
+                      const selects = [...panel.querySelectorAll('select')];
+                      const clickable = selects.every((s) => {
+                        const sr = s.getBoundingClientRect();
+                        return sr.width > 0 && sr.height > 0 && sr.bottom <= window.innerHeight + 1;
+                      });
+                      const fixed = getComputedStyle(panel).position === 'fixed';
+                      return {
+                        ok: onBody && fixed && r.height >= 180 && inView && clickable,
+                        onBody, fixed, h: r.height, inView, clickable, clippedByFilter: clipped,
+                        bottom: r.bottom, vh: window.innerHeight,
+                      };
+                    }"""
+                )
+                if not more_portal.get("ok"):
+                    errors.append(f"more-filter portal clipped/incomplete: {more_portal}")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
             market_sel = page.locator("#filter-market")
             if market_sel.count():
                 opts = page.evaluate(

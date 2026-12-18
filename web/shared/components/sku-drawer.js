@@ -61,6 +61,24 @@ function showToast(msg) {
   }, 1400);
 }
 
+function crossPriceNodes(c, fxBase, extra = []) {
+  const main =
+    c.price_base != null
+      ? formatMoney(c.price_base, fxBase)
+      : c.price != null
+        ? formatMoney(c.price, c.currency)
+        : "—";
+  const cur = String(c.currency || "").toUpperCase();
+  const base = String(fxBase || "USD").toUpperCase();
+  // Native already USD (or same as base): do not stack a duplicate muted line
+  const showNative = c.price != null && cur && cur !== base;
+  return el("div", { className: "cross-price" }, [
+    el("div", { className: "price-main", text: main }),
+    showNative ? el("div", { className: "muted", text: formatMoney(c.price, c.currency) }) : null,
+    ...extra,
+  ]);
+}
+
 function renderCrossSite(host, rows, latest, fxBase, onOpenVariant) {
   clear(host);
   host.appendChild(el("strong", { text: "跨站比价" }));
@@ -96,17 +114,7 @@ function renderCrossSite(host, rows, latest, fxBase, onOpenVariant) {
             el("div", { text: label }),
             el("div", { className: "muted", text: c.sku || "" }),
           ]),
-          el("div", { className: "cross-price" }, [
-            el("div", {
-              className: "price-main",
-              text: c.price_base != null ? formatMoney(c.price_base, fxBase) : "—",
-            }),
-            el("div", {
-              className: "muted",
-              text: c.price != null ? formatMoney(c.price, c.currency) : "",
-            }),
-            badge,
-          ]),
+          crossPriceNodes(c, fxBase, badge ? [badge] : []),
         ])
       );
     }
@@ -139,16 +147,7 @@ function renderCrossSite(host, rows, latest, fxBase, onOpenVariant) {
             el("div", { text: label }),
             el("div", { className: "muted", text: "规格不同 · 不计算价差" }),
           ]),
-          el("div", { className: "cross-price" }, [
-            el("div", {
-              className: "price-main",
-              text: c.price_base != null ? formatMoney(c.price_base, fxBase) : "—",
-            }),
-            el("div", {
-              className: "muted",
-              text: c.price != null ? formatMoney(c.price, c.currency) : "",
-            }),
-          ]),
+          crossPriceNodes(c, fxBase),
         ])
       );
     }
