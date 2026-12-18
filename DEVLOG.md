@@ -1,5 +1,13 @@
 # 开发变更
 
+## 2026-12-18T18:55:00Z
+
+补修聚合子行空文案（`Default Title` / 与标题坍缩导致 `variant_label=""` 时回退 `title（sku）` / `默认规格 · sku`）；SKU 列 `clamp(132px,14%,220px)`；站点列 62px；价格/变幅/折扣表头右对齐；accept 增加 thead 不截断与子行非空断言。
+
+### 测试清单
+- [x] `pytest` 76 绿；`accept_browser` ×2 ACCEPT_BROWSER_OK
+- [x] 8767 runtime copy + `DISABLE_WORKER` 已重启；正式库 SHA=`52364be6…`
+
 ## 2026-12-18T18:45:00Z
 
 表格排版根因修：去掉 `tr/td` 固定 `height` 裁切；双行 padding/层级（主名 13.5 / 规格副行 11.5）；聚合列改为 `SKU / 规格`，区间价单币种前缀、状态 `N 可售 · M 缺`；`thead` sticky 用不透明 `--si-thead-bg`。accept 补标题垂直裁切、数值列水平裁切、明暗 sticky 穿透断言。

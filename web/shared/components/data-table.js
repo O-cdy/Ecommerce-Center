@@ -364,11 +364,23 @@ function renderSkuFlatRow(s, display, fxBase, onOpen) {
   );
 }
 
+/** Expand-row product-col text: never empty (empty variant_label = Default Title / title-collapsed). */
+function childProductLabel(s) {
+  const vl = String(s.variant_label || "").trim();
+  if (vl) return vl;
+  const title = String(s.product_title || s.title || "").trim();
+  const sku = String(s.sku || "").trim();
+  if (title && sku) return `${title}（${sku}）`;
+  if (title) return title;
+  if (sku) return `默认规格 · ${sku}`;
+  return String(s.variant_id || "默认规格");
+}
+
 function renderSkuChildRow(s, display, fxBase, onOpen) {
   const price = display === "base" ? s.price_base : s.price;
   const cur = display === "base" ? fxBase : s.currency;
   const open = () => onOpen && onOpen(s.variant_id);
-  const label = s.variant_label || s.sku || s.variant_id || "—";
+  const label = childProductLabel(s);
   return el(
     "tr",
     {
@@ -387,7 +399,7 @@ function renderSkuChildRow(s, display, fxBase, onOpen) {
       el("td", { className: "col-title child-title" }, [
         el("span", { className: "tree-guide", "aria-hidden": "true" }),
         el("span", {
-          className: "variant-label child-variant-label",
+          className: "child-label",
           text: label,
           title: label,
         }),

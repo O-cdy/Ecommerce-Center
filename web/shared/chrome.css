@@ -284,6 +284,8 @@ select, input, textarea {
   padding: 8px 12px;
   font-weight: 600;
   white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
   box-shadow: 0 1px 0 var(--si-line);
 }
 .sku-table tbody tr.sku-row.product-row td,
@@ -315,17 +317,21 @@ select, input, textarea {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .sku-table .child-title {
-  display: flex; align-items: center; gap: 0; min-width: 0;
+  display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%;
 }
-.sku-table .child-variant-label {
-  margin-top: 0; border-left: 0; padding-left: 0; flex: 1; min-width: 0;
-  font-size: 12px; color: var(--si-ink, var(--ink));
+.sku-table .child-label {
+  flex: 1 1 auto; min-width: 0;
+  font-size: 12.5px; font-weight: 500; line-height: 1.35; color: var(--si-ink, var(--ink));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .sku-table .col-sku {
-  width: 132px; position: relative; white-space: nowrap; overflow: hidden;
+  width: clamp(132px, 14%, 220px); position: relative; white-space: nowrap;
 }
-.sku-table[data-list-view],
-.sku-table-wrap[data-list-view="sku"] .sku-table .col-sku { width: 132px; }
+.sku-table td.col-sku { overflow: hidden; }
+.sku-table-wrap[data-list-view="sku"] .sku-table .col-sku,
+.sku-table-wrap[data-list-view="product"] .sku-table .col-sku {
+  width: clamp(132px, 14%, 220px);
+}
 .sku-table .col-sku .sku-text {
   display: inline-block; max-width: calc(100% - 28px); vertical-align: middle;
   font-size: 11.5px; font-weight: 400; line-height: 1.3;
@@ -338,11 +344,14 @@ select, input, textarea {
   border: 1px solid var(--si-line); border-radius: 6px; background: var(--si-surface); cursor: pointer;
 }
 .sku-table .col-sku:hover .sku-copy, .sku-table .col-sku:focus-within .sku-copy { display: inline-grid; place-items: center; }
-.sku-table .col-brand { width: 76px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sku-table .col-site { width: 48px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sku-table .col-brand { width: 76px; white-space: nowrap; }
+.sku-table td.col-brand { overflow: hidden; text-overflow: ellipsis; }
+.sku-table .col-site { width: 62px; white-space: nowrap; }
+.sku-table td.col-site { overflow: hidden; text-overflow: ellipsis; }
 .sku-table .col-price {
-  width: 156px; text-align: right; white-space: nowrap; overflow: hidden;
+  width: 156px; text-align: right; white-space: nowrap;
 }
+.sku-table td.col-price { overflow: hidden; }
 .sku-table .col-price .price-main {
   white-space: nowrap; font-size: 13px; font-weight: 650; color: var(--si-ink, var(--ink));
 }
@@ -353,12 +362,25 @@ select, input, textarea {
 .sku-table .col-delta { width: 72px; text-align: right; white-space: nowrap; }
 .sku-table .col-delta.up { color: var(--si-bad); }
 .sku-table .col-delta.down { color: var(--si-ok); }
-.sku-table .col-discount { width: 72px; text-align: right; white-space: nowrap; overflow: hidden; }
+.sku-table .col-discount { width: 72px; text-align: right; white-space: nowrap; }
+.sku-table td.col-discount { overflow: hidden; }
 .sku-table .col-status, .sku-table .col-avail {
-  width: 98px; white-space: nowrap; overflow: hidden;
+  width: 98px; white-space: nowrap;
 }
-.sku-table .col-captured { width: 92px; white-space: nowrap; overflow: hidden; }
-.sku-table-wrap[data-list-view="product"] .sku-table .col-sku { width: 132px; }
+.sku-table td.col-avail, .sku-table td.col-status { overflow: hidden; }
+.sku-table .col-captured { width: 92px; white-space: nowrap; }
+.sku-table td.col-captured { overflow: hidden; }
+/* Numeric headers align with right-aligned cells */
+.sku-table th.col-price,
+.sku-table th.col-delta,
+.sku-table th.col-discount {
+  text-align: right;
+}
+.sku-table th.col-price .th-sort,
+.sku-table th.col-delta .th-sort,
+.sku-table th.col-discount .th-sort {
+  justify-content: flex-end;
+}
 .sku-table-wrap[data-list-view="product"] .sku-table .col-delta { display: none; }
 .status-dot {
   display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle;

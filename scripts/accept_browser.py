@@ -447,6 +447,16 @@ def main() -> int:
                     errors.append(f"{label} price/discount/status horizontal clip: {typo}")
                 if page.viewport_size["width"] >= 1280 and not typo.get("stickyOk"):
                     errors.append(f"{label} sticky thead bleed/misalign: {typo}")
+                th_clip = page.evaluate(
+                    """() => {
+                      const ths = [...document.querySelectorAll('#sku-table thead th')];
+                      const bad = ths.filter((th) => th.scrollWidth > th.clientWidth + 1)
+                        .map((th) => ({ text: (th.textContent || '').trim(), sw: th.scrollWidth, cw: th.clientWidth }));
+                      return { ok: bad.length === 0, bad };
+                    }"""
+                )
+                if not th_clip.get("ok"):
+                    errors.append(f"{label} thead th truncated: {th_clip}")
                 if not info.get("neutralSort"):
                     errors.append(f"{label} unsorted columns missing sortNeutral: {info}")
                 if int(info.get("statusDots") or 0) < 1:
@@ -632,6 +642,19 @@ def main() -> int:
                 child_n = page.locator("#sku-table tbody tr.child-row.sku-row").count()
                 if child_n < 1:
                     errors.append("product expand produced no child rows")
+                child_labels = page.evaluate(
+                    """() => {
+                      const rows = [...document.querySelectorAll('#sku-table tbody tr.child-row.sku-row')];
+                      return rows.map((r) => {
+                        const cell = r.querySelector('td.col-title');
+                        const t = (cell ? cell.innerText : '').replace(/\\s+/g, ' ').trim();
+                        return t;
+                      });
+                    }"""
+                )
+                bad_kids = [t for t in child_labels if len(t) <= 1]
+                if bad_kids or (child_n >= 1 and not child_labels):
+                    errors.append(f"product child rows empty product-col: {child_labels[:5]}")
                 shots.append(shot(page, "board-1280-product-fold"))
             page.locator("#list-view-seg button[data-view-mode='sku']").click()
             page.wait_for_function(
@@ -854,6 +877,12 @@ def main() -> int:
                         if exp.count():
                             exp.click()
                             real_page.wait_for_timeout(1000)
+                            real_kids = real_page.evaluate(
+                                """() => [...document.querySelectorAll('#sku-table tbody tr.child-row.sku-row td.col-title')]
+                                  .map((c) => (c.innerText || '').replace(/\\s+/g, ' ').trim())"""
+                            )
+                            if any(len(t) <= 1 for t in (real_kids or [])):
+                                errors.append(f"real product child rows empty product-col: {real_kids[:5]}")
                             shots.append(shot(real_page, "real-1280-product-fold"))
                         # Open drawer via URL deep-link (avoids row-click race after view switch)
                         with urllib.request.urlopen(
