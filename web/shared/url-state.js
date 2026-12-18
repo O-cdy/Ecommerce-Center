@@ -43,7 +43,8 @@ export function readState(search = location.search) {
     offset: Number(sp.get("offset") || 0),
     display: sp.get("display") || "native",
     variantId: sp.get("variant_id") || "",
-    insightCollapsed: sp.get("insight") === "0",
+    // Default collapsed summary strip; insight=1 expands.
+    insightCollapsed: sp.get("insight") !== "1",
     host: sp.get("host") || "",
     layout: sp.get("layout") || "",
   };
@@ -71,7 +72,7 @@ export function writeState(st, { replace = true } = {}) {
     offset: st.offset,
     display: st.display,
     variant_id: st.variantId,
-    insight: st.insightCollapsed ? "0" : "",
+    insight: st.insightCollapsed ? "" : "1",
     host: st.host,
     layout: st.layout,
   };
@@ -90,6 +91,49 @@ export function writeState(st, { replace = true } = {}) {
   if (replace) history.replaceState(null, "", url);
   else history.pushState(null, "", url);
   if (st.projectId) localStorage.setItem("si_project_id", st.projectId);
+  notifyShell(st);
+}
+
+/** iframe → parent Shell: sync top-level URL (same-origin only). */
+export function notifyShell(st, extra = {}) {
+  if (typeof window === "undefined" || window.parent === window) return;
+  if (st.host !== "shell") return;
+  try {
+    window.parent.postMessage(
+      {
+        type: "si:state",
+        view: extra.view || "board",
+        project_id: st.projectId || "",
+        days: st.days,
+        brand: st.brand,
+        site_id: st.siteId,
+        q: st.q,
+        promo: st.promo,
+        kpi: st.kpi,
+        sort: st.sort,
+        order: st.order,
+        limit: st.limit,
+        offset: st.offset,
+        display: st.display,
+        variant_id: st.variantId,
+        insight: st.insightCollapsed ? "0" : "1",
+        layout: st.layout,
+        ...extra,
+      },
+      window.location.origin
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+export function listenShellMessages(handlers = {}) {
+  window.addEventListener("message", (ev) => {
+    if (ev.origin !== window.location.origin) return;
+    const data = ev.data || {};
+    if (data.type === "si:layout" && handlers.onLayout) handlers.onLayout(data.layout);
+    if (data.type === "si:navigate" && handlers.onNavigate) handlers.onNavigate(data);
+  });
 }
 
 export function overviewQuery(st) {

@@ -1,12 +1,26 @@
 import { apiFetch } from "../shared/api.js";
 import { clear, el } from "../shared/dom.js";
 import { formatDateTime } from "../shared/format.js";
+import { listenShellMessages, notifyShell } from "../shared/url-state.js";
 import { renderSitesWorkbench } from "./sites-workbench.js";
 
+const params = new URLSearchParams(location.search);
+const host = params.get("host") || "";
 const state = {
   tab: "projects",
-  projectId: new URLSearchParams(location.search).get("project_id") || localStorage.getItem("si_project_id") || "",
+  projectId: params.get("project_id") || localStorage.getItem("si_project_id") || "",
+  host: host === "shell" ? "shell" : "",
 };
+
+function applyHost() {
+  if (state.host === "shell") {
+    document.body.dataset.host = "shell";
+    document.body.classList.add("admin-host-shell");
+  } else {
+    delete document.body.dataset.host;
+    document.body.classList.remove("admin-host-shell");
+  }
+}
 
 function flash(msg, bad = true) {
   const node = document.getElementById("flash");
@@ -167,8 +181,7 @@ async function renderFx(panel) {
         className: "muted",
         text: `base=${meta.base || "—"} · source=${meta.source || "—"} · as_of=${meta.as_of || "—"} · fx_mode=${proj.fx_mode}`,
       }),
-      el("div", { className: "table-wrap", style: "margin:8px 0" }, [table]),
-      el("div", { className: "row-actions" }, [
+      el("div", { className: "row-actions fx-toolbar", style: "margin:8px 0" }, [
         el("button", {
           type: "button",
           className: "btn primary wide",
@@ -207,32 +220,126 @@ async function renderFx(panel) {
           render();
         },
       }),
+      el("div", { className: "table-wrap", style: "margin:8px 0" }, [table]),
     ])
   );
 }
 
+function parseScope(j) {
+  try {
+    return JSON.parse(j.scope_json || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+function triggerLabel(scope) {
+  const t = scope.trigger || "";
+  if (t === "daily") return "定时";
+  if (t === "manual") return "手动";
+  if (t) return String(t);
+  return "—";
+}
+
+function typeLabel(dataType, scope) {
+  if (dataType === "probe") {
+    const n = Array.isArray(scope.site_ids) ? scope.site_ids.length : null;
+    return n != null ? `探测 · ${n} 站` : "探测";
+  }
+  if (dataType === "price") return "商品采集";
+  if (dataType === "seo") return "SEO";
+  return dataType || "—";
+}
+
+function durationText(j) {
+  if (!j.started_at && !j.finished_at) return "未开始";
+  if (j.started_at && !j.finished_at) return "进行中";
+  if (!j.started_at || !j.finished_at) return "—";
+  const a = Date.parse(j.started_at.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(j.started_at) ? j.started_at : j.started_at + "Z");
+  const b = Date.parse(j.finished_at.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(j.finished_at) ? j.finished_at : j.finished_at + "Z");
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return "—";
+  const sec = Math.round((b - a) / 1000);
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return s ? `${m}m ${s}s` : `${m}m`;
+}
+
+function countsText(j) {
+  const scope = parseScope(j);
+  if (j.data_type === "probe") {
+    const n = Array.isArray(scope.site_ids) ? scope.site_ids.length : null;
+    return n != null ? `${n} 站` : "—";
+  }
+  const p = j.products_seen;
+  const v = j.variants_seen;
+  if (p == null && v == null) return "尚无统计";
+  return `商品 ${p ?? "—"} · 变体 ${v ?? "—"}`;
+}
+
+function statusLabel(s) {
+  if (!s) return "—";
+  return s;
+}
+
 async function renderJobs(panel) {
+  let sched = {};
+  try {
+    sched = await api("/api/scheduler");
+  } catch {
+    sched = {};
+  }
+  const nextRun = sched.next_run || sched.nextRun || "";
+  const schedLine = el("div", {
+    className: "muted jobs-scheduler",
+    text: nextRun
+      ? `下次采集（UTC+8）：${formatDateTime(nextRun)}`
+      : "下次采集：调度器未回报（可能尚未启动）",
+  });
+
   const data = await api(`/api/jobs?project_id=${encodeURIComponent(state.projectId || "")}&limit=50`);
-  const table = el("table", {});
+  const jobs = data.jobs || [];
+
+  const table = el("table", { className: "jobs-table" });
   table.appendChild(
     el("thead", {}, [
-      el("tr", {}, ["时间", "状态", "products_seen", "variants_seen", "原因"].map((t) => el("th", { text: t }))),
+      el("tr", {}, ["时间", "状态", "类型", "规模", "耗时", "触发", "原因"].map((t) => el("th", { text: t }))),
     ])
   );
   const tb = el("tbody", {});
-  for (const j of data.jobs || []) {
-    tb.appendChild(
-      el("tr", {}, [
-        el("td", { text: formatDateTime(j.created_at) }),
-        el("td", { text: j.status }),
-        el("td", { text: String(j.products_seen ?? "—") }),
-        el("td", { text: String(j.variants_seen ?? "—") }),
-        el("td", { text: j.reason || "" }),
+  const cards = el("div", { className: "jobs-cards" });
+  if (!jobs.length) {
+    tb.appendChild(el("tr", {}, [el("td", { colSpan: "7", className: "muted", text: "暂无任务" })]));
+    cards.appendChild(el("div", { className: "muted", text: "暂无任务" }));
+  }
+  for (const j of jobs) {
+    const scope = parseScope(j);
+    const rowBits = [
+      formatDateTime(j.created_at),
+      statusLabel(j.status),
+      typeLabel(j.data_type, scope),
+      countsText(j),
+      durationText(j),
+      triggerLabel(scope),
+      j.reason || "—",
+    ];
+    tb.appendChild(el("tr", {}, rowBits.map((t) => el("td", { text: t }))));
+    cards.appendChild(
+      el("div", { className: "job-card" }, [
+        el("div", {}, [
+          el("strong", { text: statusLabel(j.status) }),
+          el("span", { className: "muted", text: ` · ${formatDateTime(j.created_at)}` }),
+        ]),
+        el("div", { className: "muted", text: `${typeLabel(j.data_type, scope)} · ${countsText(j)}` }),
+        el("div", { className: "muted", text: `耗时 ${durationText(j)} · 触发 ${triggerLabel(scope)}` }),
+        j.reason ? el("div", { className: "muted", text: j.reason }) : null,
       ])
     );
   }
   table.appendChild(tb);
+
   panel.append(
+    schedLine,
     el("div", { className: "row-actions" }, [
       el("button", {
         type: "button",
@@ -248,7 +355,8 @@ async function renderJobs(panel) {
         },
       }),
     ]),
-    el("div", { className: "table-wrap" }, [table])
+    el("div", { className: "table-wrap jobs-table-wrap" }, [table]),
+    cards
   );
 }
 
@@ -258,12 +366,14 @@ function field(label, control) {
 
 function syncProjectLabel() {
   const sel = document.getElementById("project-select");
-  document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
+  const label = document.getElementById("project-label");
+  if (label) label.textContent = sel?.selectedOptions?.[0]?.textContent || "—";
 }
 
 async function refreshProjectSelect() {
   const data = await api("/api/projects");
   const sel = document.getElementById("project-select");
+  if (!sel) return;
   clear(sel);
   for (const p of data.projects || []) {
     sel.appendChild(el("option", { value: p.id, selected: p.id === state.projectId, text: p.name }));
@@ -278,28 +388,66 @@ function syncHopLinks() {
   const pid = state.projectId || "";
   const board = document.getElementById("hop-board");
   if (board) {
-    board.href = pid ? `/web/board/?project_id=${encodeURIComponent(pid)}` : "/web/board/";
+    if (state.host === "shell") {
+      board.href = "#";
+      board.onclick = (e) => {
+        e.preventDefault();
+        if (window.parent !== window) {
+          window.parent.postMessage(
+            { type: "si:navigate", view: "board", project_id: pid },
+            window.location.origin
+          );
+        }
+      };
+    } else {
+      board.href = pid ? `/web/board/?project_id=${encodeURIComponent(pid)}` : "/web/board/";
+      board.onclick = null;
+    }
   }
-  const qs = pid ? `?project_id=${encodeURIComponent(pid)}` : "";
-  if (location.search !== qs && (pid || location.search)) {
-    history.replaceState(null, "", `/web/admin/${qs}`);
+  const qs = new URLSearchParams();
+  if (pid) qs.set("project_id", pid);
+  if (state.host === "shell") qs.set("host", "shell");
+  const next = qs.toString() ? `?${qs}` : "";
+  if (location.search !== next) {
+    history.replaceState(null, "", `/web/admin/${next}`);
+  }
+  if (state.host === "shell") {
+    notifyShell(
+      { projectId: pid, host: "shell", insightCollapsed: true },
+      { view: "admin" }
+    );
   }
 }
 
 async function boot() {
+  applyHost();
   const h = await apiFetch("health", "/api/health");
   document.title = `管理后台 · ${h.display_name || "shop-intel"}`;
   const sel = document.getElementById("project-select");
-  sel.onchange = () => {
-    state.projectId = sel.value;
-    localStorage.setItem("si_project_id", state.projectId);
-    syncProjectLabel();
-    syncHopLinks();
-    render();
-  };
+  if (sel) {
+    sel.onchange = () => {
+      state.projectId = sel.value;
+      localStorage.setItem("si_project_id", state.projectId);
+      syncProjectLabel();
+      syncHopLinks();
+      render();
+    };
+  }
   await refreshProjectSelect();
   syncHopLinks();
   setTabs();
+  listenShellMessages({
+    onNavigate: (data) => {
+      if (data.project_id && data.project_id !== state.projectId) {
+        state.projectId = data.project_id;
+        localStorage.setItem("si_project_id", state.projectId);
+        if (sel) sel.value = state.projectId;
+        syncProjectLabel();
+        syncHopLinks();
+        render();
+      }
+    },
+  });
   await render();
 }
 

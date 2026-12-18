@@ -1,5 +1,17 @@
 # 开发变更
 
+## 2026-12-18T06:55:00Z
+
+六项产品级收口（M1–M6，基线 `1dfb2ef`）：滚动契约仅 `data-host=app|export|shell`；Admin 汇率工具上移、sites 表随内容增长。Insight 默认摘要条 + flex 圆点；表列站点/价格零截断/日变幅%；抽屉图外链事件金额/跨站按站折叠/遮罩焦点。KPI↔promo、筛选芯片、`si:state|layout|navigate`、insight 跟筛选、抽屉游标。Shell 壳内 view 路由 + SVG 侧栏 + 窄屏 Modal；Admin `host=shell` 去双顶栏。方案 C `kpi_new`（站点基线日）；`formatDeltaPct`；Jobs 中文/耗时/scheduler；`idx_variants_project_sku` 幂等。正式库 SHA256 未变。
+
+### 测试清单
+- [x] `pytest` 64 绿（含 scheme C / formatDeltaPct）
+- [x] `bench_board_query.py` 2d + `--days 30` BENCH_OK（P95≈160）
+- [x] `http_skus_bench.py --rounds 9` HTTP_BENCH_OK（P95_max≈160）
+- [x] `smoke_collect.py` SMOKE_OK（PROD_DB_UNCHANGED）
+- [x] `accept_browser.py` ×2 ACCEPT_BROWSER_OK
+- [x] 正式库 SHA256=`df014c02…` size=45985792 与实施前一致
+
 ## 2026-12-18T03:51:44Z
 
 精准收口（M1–M4，基线 `0f52f38`）：Shell 外层 `layout=desktop|narrow` 透传；窄屏自然纵滚 / 桌面单屏；1280 filter 无横溢；rail 仅 matchMedia。`variant_latest.prev_*`/`delta_native` 写时落库 + 幂等回填；`/skus` 延迟物化；`Depends(get_repo)` + `check_same_thread=False`；overview KPI 走写时 delta。form 默认 None、新建 classify；`state-banner[hidden]`、Insight `•` 对齐。正式库仅 ALTER+prev 回填（20332 / prev 10244 / excluded 296 / form 40·7·2 / next_run=2026-12-19T06:00+08）。

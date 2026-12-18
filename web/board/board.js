@@ -7,7 +7,13 @@ import { renderPagination } from "../shared/components/pagination.js";
 import { renderSkuCards } from "../shared/components/sku-cards.js";
 import { renderSkuDrawer } from "../shared/components/sku-drawer.js";
 import { renderStateBanner } from "../shared/components/state-banner.js";
-import { overviewQuery, readState, skusQuery, writeState } from "../shared/url-state.js";
+import {
+  listenShellMessages,
+  overviewQuery,
+  readState,
+  skusQuery,
+  writeState,
+} from "../shared/url-state.js";
 
 const state = readState();
 let overviewCache = null;
@@ -16,6 +22,8 @@ let detailCache = null;
 let pageSkus = [];
 let pageTotal = 0;
 let drawerOpen = false;
+let drawerSource = "";
+let lastFocus = null;
 let navSeq = 0;
 
 function applyHost() {
@@ -152,18 +160,27 @@ async function refresh() {
     pageTotal = sk.total || 0;
     const fxBase = (ov.fx_meta && ov.fx_meta.base) || "USD";
     document.getElementById("fx-meta").textContent = `FX ${ov.fx_meta?.source || ""} · ${ov.fx_meta?.as_of || ""} · ${fxBase}`;
+    const kpiActive = state.kpi === "promo" || state.promo === "true" ? "promo" : state.kpi;
     renderKpiStrip(kpiRoot, {
       kpi: ov.kpi,
-      active: state.kpi,
+      active: kpiActive,
       excluded: ov.excluded_anomaly_count,
       fxBase,
-      onSelect: (kpi) => patch({ kpi, offset: 0 }),
+      onSelect: (kpi) => {
+        if (kpi === "promo") patch({ kpi: "promo", promo: "true", offset: 0 });
+        else if (kpi === "") {
+          const clear = { kpi: "", offset: 0 };
+          if (state.promo === "true") clear.promo = "";
+          patch(clear);
+        } else patch({ kpi, promo: state.promo === "true" ? "" : state.promo, offset: 0 });
+      },
     });
     renderInsightStrip(insightRoot, {
       insight: ov.insight,
+      title: (ov.insight && ov.insight.title) || "当前筛选异动",
       collapsed: state.insightCollapsed,
       onToggle: (collapsed) => patch({ insightCollapsed: collapsed }),
-      onOpenVariant: (id) => openDrawer(id),
+      onOpenVariant: (id) => openDrawer(id, true, "insight"),
     });
     renderFilterBar(filterRoot, {
       state,
@@ -193,7 +210,7 @@ async function refresh() {
       offset: state.offset,
       onChange: (p) => patch(p),
     });
-    if (state.variantId) await openDrawer(state.variantId, false);
+    if (state.variantId) await openDrawer(state.variantId, false, drawerSource || "url");
     else {
       drawerOpen = false;
       renderSkuDrawer(drawerRoot, { open: false });
@@ -211,19 +228,36 @@ async function refresh() {
 function paintDrawer(variantId, detail) {
   const drawerRoot = document.getElementById("sku-drawer");
   drawerOpen = true;
+  const pos = drawerPosition(variantId);
+  const hint =
+    pos.index < 0
+      ? drawerSource === "insight"
+        ? "来自 Insight 异动"
+        : "直达详情"
+      : "";
   renderSkuDrawer(drawerRoot, {
     open: true,
     detail,
     display: state.display,
-    position: drawerPosition(variantId),
+    position: pos,
+    sourceHint: hint,
     onClose: () => {
       drawerOpen = false;
+      drawerSource = "";
       state.variantId = "";
       writeState(state);
       renderSkuDrawer(drawerRoot, { open: false });
+      if (lastFocus && lastFocus.focus) {
+        try {
+          lastFocus.focus();
+        } catch {
+          /* ignore */
+        }
+      }
     },
     onPrev: () => navigateDrawer(-1),
     onNext: () => navigateDrawer(1),
+    onOpenVariant: (id) => openDrawer(id, true, "cross"),
     onWindow: async (w) => {
       state._window = w;
       const d = await loadDetail(variantId, w);
@@ -232,7 +266,9 @@ function paintDrawer(variantId, detail) {
   });
 }
 
-async function openDrawer(variantId, setUrl = true) {
+async function openDrawer(variantId, setUrl = true, source = "list") {
+  lastFocus = document.activeElement;
+  drawerSource = source;
   if (setUrl) {
     state.variantId = variantId;
     writeState(state);
@@ -289,7 +325,21 @@ async function boot() {
     const a = document.getElementById("hop-admin");
     if (!a) return;
     const pid = state.projectId || "";
-    a.href = pid ? `/web/admin/?project_id=${encodeURIComponent(pid)}` : "/web/admin/";
+    if (state.host === "shell") {
+      a.href = "#";
+      a.onclick = (e) => {
+        e.preventDefault();
+        if (window.parent !== window) {
+          window.parent.postMessage(
+            { type: "si:navigate", view: "admin", project_id: pid },
+            window.location.origin
+          );
+        }
+      };
+    } else {
+      a.href = pid ? `/web/admin/?project_id=${encodeURIComponent(pid)}` : "/web/admin/";
+      a.onclick = null;
+    }
   }
   syncHopLinks();
   document.getElementById("refresh").onclick = () => {
@@ -301,6 +351,19 @@ async function boot() {
     refresh();
   });
   window.addEventListener("keydown", onKey);
+  listenShellMessages({
+    onLayout: (layout) => {
+      if (layout !== "desktop" && layout !== "narrow") return;
+      state.layout = layout;
+      applyHost();
+      writeState(state);
+    },
+    onNavigate: (data) => {
+      if (data.project_id && data.project_id !== state.projectId) {
+        patch({ projectId: data.project_id, offset: 0, variantId: "" });
+      }
+    },
+  });
   await refresh();
 }
 

@@ -213,10 +213,14 @@ def main() -> int:
 
             def on_console(msg):
                 if msg.type == "error":
+                    text = msg.text or ""
                     # AbortError from superseded fetches is expected under AbortController.
-                    if "AbortError" in (msg.text or ""):
+                    if "AbortError" in text:
                         return
-                    errors.append(f"console.error: {msg.text}")
+                    # Drawer thumbs may point at external hosts unavailable in accept sandbox.
+                    if "ERR_NAME_NOT_RESOLVED" in text or "ERR_CONNECTION" in text:
+                        return
+                    errors.append(f"console.error: {text}")
 
             failed_responses: list[str] = []
 
@@ -293,9 +297,13 @@ def main() -> int:
                     errors.append(f"{label} shell horizontal cut: {shell_m}")
                 if not shell_m["collapsed"]:
                     errors.append(f"{label} shell should default rail-collapsed: {shell_m}")
-                page.locator("#rail-toggle").click()
+                toggle = page.locator("#rail-toggle-top:visible, #shell-rail > #rail-toggle:visible").first
+                toggle.click()
                 expect(page.locator("body:not(.rail-collapsed)")).to_be_attached()
-                page.locator("#rail-toggle").click()
+                if w <= 400:
+                    expect(page.locator("#rail-backdrop:not([hidden])")).to_be_attached()
+                toggle = page.locator("#rail-toggle-top:visible, #shell-rail > #rail-toggle:visible").first
+                toggle.click()
                 expect(page.locator("body.rail-collapsed")).to_be_attached()
 
             # --- Admin four tabs ---
@@ -338,12 +346,24 @@ def main() -> int:
 
             page.locator('button[data-tab="fx"]').click()
             expect(page.get_by_role("button", name="同步 Frankfurter")).to_be_visible()
+            fx_toolbar_above = page.evaluate(
+                """() => {
+                  const toolbar = document.querySelector('.fx-toolbar');
+                  const table = document.querySelector('#fx-rates-table');
+                  if (!toolbar || !table) return false;
+                  return toolbar.getBoundingClientRect().top <= table.getBoundingClientRect().top + 1;
+                }"""
+            )
+            if not fx_toolbar_above:
+                errors.append("FX toolbar must sit above rates table")
             # Prefer local fallback path if network blocked — sync still returns 200
             with page.expect_response(lambda r: "/api/fx/sync" in r.url and r.request.method == "POST"):
                 page.get_by_role("button", name="同步 Frankfurter").click()
 
             page.locator('button[data-tab="jobs"]').click()
             expect(page.get_by_role("button", name="入队采集")).to_be_visible()
+            expect(page.locator(".jobs-table")).to_contain_text("耗时")
+            expect(page.locator(".jobs-scheduler")).to_be_visible()
             with page.expect_response(
                 lambda r: r.url.endswith("/api/jobs") and r.request.method == "POST" and r.status == 200
             ):
@@ -521,7 +541,8 @@ def main() -> int:
                 elif scrolled.get("bannerShown"):
                     errors.append(f"{label} empty state-banner visible: {scrolled}")
                 # Height-only resize must not collapse a user-expanded rail
-                page.locator("#rail-toggle").click()
+                rail_btn = page.locator("#rail-toggle-top:visible, #shell-rail > #rail-toggle:visible").first
+                rail_btn.click()
                 expect(page.locator("body:not(.rail-collapsed)")).to_be_attached()
                 page.set_viewport_size({"width": w, "height": h - 80})
                 page.wait_for_timeout(100)
@@ -530,7 +551,8 @@ def main() -> int:
                 )
                 if not still_open:
                     errors.append(f"{label} height resize collapsed user-expanded rail")
-                page.locator("#rail-toggle").click()
+                rail_btn = page.locator("#rail-toggle-top:visible, #shell-rail > #rail-toggle:visible").first
+                rail_btn.click()
                 expect(page.locator("body.rail-collapsed")).to_be_attached()
 
             # --- Board pagination / KPI / insight / drawer ---
@@ -566,7 +588,23 @@ def main() -> int:
                 errors.append(f"KPI disjunctive broken: up {up_before} -> {up_after}")
             # clear kpi for drawer
             page.locator("#kpi-strip .kpi-card", has_text="降价").click()
-            page.locator("#insight-strip button", has_text="折叠").click()
+            # Insight defaults collapsed; expand then collapse
+            page.locator("#insight-strip button", has_text="展开").click()
+            expect(page.locator("#insight-strip .insight-body")).to_be_visible()
+            bullets = page.locator("#insight-strip .insight-bullet")
+            if bullets.count() > 0:
+                expect(bullets.first).to_be_visible()
+                flex_ok = page.evaluate(
+                    """() => {
+                      const li = document.querySelector('#insight-strip .insight-li');
+                      if (!li) return false;
+                      const cs = getComputedStyle(li);
+                      return cs.display === 'flex';
+                    }"""
+                )
+                if not flex_ok:
+                    errors.append("insight list item must be display:flex with bullet")
+            page.locator("#insight-strip button", has_text="收起").click()
             expect(page.locator("#insight-strip .insight-body")).to_have_count(0)
 
             # Table/card exclusivity with data present (1440 / 768 / 390)
@@ -608,6 +646,20 @@ def main() -> int:
 
             row = page.locator("#table-root tbody tr").first
             expect(row).to_be_visible()
+            price_fit = page.evaluate(
+                """() => {
+                  const cells = [...document.querySelectorAll('.sku-table .col-price .price-main')];
+                  if (!cells.length) return { ok: false, reason: 'no price cells' };
+                  for (const el of cells) {
+                    if (el.scrollWidth > el.clientWidth + 1) {
+                      return { ok: false, reason: el.textContent, sw: el.scrollWidth, cw: el.clientWidth };
+                    }
+                  }
+                  return { ok: true, n: cells.length };
+                }"""
+            )
+            if not price_fit.get("ok"):
+                errors.append(f"price column truncated: {price_fit}")
             # UTC+8 display: MM-DD HH:mm (not raw ISO / Z truncation)
             table_times = page.evaluate(
                 """() => [...document.querySelectorAll('#table-root tbody tr td')]
@@ -692,6 +744,29 @@ def main() -> int:
             rail = page.locator(".shell-rail")
             if rail.count() > 0:
                 errors.append("export host unexpectedly has shell-rail")
+
+            # Shell in-iframe view switch (board → admin) without losing shell chrome
+            page.set_viewport_size({"width": 1440, "height": 900})
+            goto(base + f"/?project_id={args.project}")
+            wait_shell_board()
+            page.locator("#nav-admin").click()
+            page.wait_for_function(
+                """() => {
+                  const f = document.getElementById('board-frame');
+                  return f && /\\/web\\/admin\\//.test(f.src) && location.search.includes('view=admin');
+                }""",
+                timeout=15000,
+            )
+            expect(page.locator("#shell-rail")).to_be_visible()
+            expect(page.locator("#open-export")).to_be_hidden()
+            page.locator("#nav-board").click()
+            page.wait_for_function(
+                """() => {
+                  const f = document.getElementById('board-frame');
+                  return f && /\\/web\\/board\\//.test(f.src);
+                }""",
+                timeout=15000,
+            )
 
             page.set_viewport_size({"width": 390, "height": 844})
             goto(base + f"/web/board/?project_id={args.project}")

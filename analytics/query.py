@@ -38,7 +38,7 @@ class BoardQueryService:
         if cte_body.upper().startswith("WITH"):
             create_sql = (
                 f"CREATE TEMP TABLE _ov_enriched AS {cte_body} "
-                f"SELECT is_anomaly, is_valid_promo, kpi_down, kpi_up, kpi_oos, kpi_new, price_base, "
+                f"SELECT variant_id, is_anomaly, is_valid_promo, kpi_down, kpi_up, kpi_oos, kpi_new, price_base, "
                 f"brand, site_id, region, base_url "
                 f"FROM narrow WHERE 1=1 {where_sql}"
             )
@@ -84,12 +84,14 @@ class BoardQueryService:
                 }
             )
         sites_facet.sort(key=lambda s: s["label"] or s["value"])
+        days = f.days or 7
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
         kpi = {
             "down": int(agg["down"] or 0),
             "up": int(agg["up"] or 0),
             "promo": int(agg["promo"] or 0),
             "oos": int(agg["oos"] or 0),
-            "new": int(agg["new"] or 0),
+            "new": self._count_kpi_new(project_id, cutoff),
             "avg_price_base": round(float(agg["avg_price_base"] or 0), 2),
             "min_price_base": round(float(agg["min_price_base"] or 0), 2),
             "max_price_base": round(float(agg["max_price_base"] or 0), 2),
@@ -209,13 +211,40 @@ class BoardQueryService:
         if f.ever_available is True:
             base_where += " AND v.ever_available=1"
 
+        # Scheme C baseline only when filtering kpi=new (overview counts via _count_kpi_new).
+        need_baseline = bool(apply_kpi and f.kpi == "new")
+        if need_baseline:
+            baseline_cte = f"""
+            , site_baseline AS (
+              SELECT site_id, MIN(date(first_seen_at, '+8 hours')) AS baseline_date
+              FROM variants
+              WHERE project_id=? AND first_seen_at IS NOT NULL AND first_seen_at != ''
+              GROUP BY site_id
+            )"""
+            kpi_new_expr = """
+                     CASE
+                       WHEN v.first_seen_at IS NOT NULL AND v.first_seen_at >= ?
+                            AND sb.baseline_date IS NOT NULL
+                            AND date(v.first_seen_at, '+8 hours') > sb.baseline_date
+                       THEN 1 ELSE 0
+                     END AS kpi_new"""
+            baseline_join = "LEFT JOIN site_baseline sb ON sb.site_id = v.site_id"
+            baseline_args: list[Any] = [project_id, cutoff]
+        else:
+            baseline_cte = ""
+            kpi_new_expr = "0 AS kpi_new"
+            baseline_join = ""
+            baseline_args = []
+
         cte_sql = f"""
             WITH fx(currency, rate_to_base, rate_to_usd) AS (VALUES {values_sql})
+            {baseline_cte}
             , narrow AS (
               SELECT v.id AS variant_id, v.first_seen_at, v.ever_available,
                      s.id AS site_id, s.brand, s.region, s.base_url,
                      l.price, l.compare_at_price, l.available, l.currency, l.captured_at,
                      l.delta_native AS delta_native,
+                     l.prev_price AS prev_price,
                      fx.rate_to_base AS rate_to_base,
                      fx.rate_to_usd AS rate_to_usd,
                      CASE
@@ -253,17 +282,18 @@ class BoardQueryService:
                      CASE WHEN l.delta_native IS NOT NULL AND l.delta_native < 0 THEN 1 ELSE 0 END AS kpi_down,
                      CASE WHEN l.delta_native IS NOT NULL AND l.delta_native > 0 THEN 1 ELSE 0 END AS kpi_up,
                      CASE WHEN IFNULL(l.available, 0) = 0 THEN 1 ELSE 0 END AS kpi_oos,
-                     CASE WHEN v.first_seen_at IS NOT NULL AND v.first_seen_at >= ? THEN 1 ELSE 0 END AS kpi_new,
+                     {kpi_new_expr},
                      CASE WHEN fx.rate_to_base IS NULL THEN 1 ELSE 0 END AS fx_missing
               FROM variant_latest l
               JOIN variants v ON v.id = l.variant_id
               {join_products}
               JOIN sites s ON s.id = v.site_id
+              {baseline_join}
               LEFT JOIN fx ON fx.currency = UPPER(COALESCE(l.currency, 'USD'))
               {base_where}
             )
         """
-        cte_args: list[Any] = [*fx_args, cutoff, *base_args]
+        cte_args: list[Any] = [*fx_args, *baseline_args, *base_args]
         where_sql = ""
         where_args: list[Any] = []
         if f.promo is True:
@@ -429,11 +459,18 @@ class BoardQueryService:
         cte_sql = f"""
             WITH fx(currency, rate_to_base, rate_to_usd) AS (VALUES {values_sql})
             {prev_cte}
+            , site_baseline AS (
+              SELECT site_id, MIN(date(first_seen_at, '+8 hours')) AS baseline_date
+              FROM variants
+              WHERE project_id=? AND first_seen_at IS NOT NULL AND first_seen_at != ''
+              GROUP BY site_id
+            )
             , enriched AS (
               SELECT v.id AS variant_id, v.sku, v.first_seen_at, v.ever_available, v.option_values,
                      p.handle, p.title, p.featured_image, p.source_url, p.vendor,
                      s.id AS site_id, s.brand, s.region, s.base_url,
                      l.price, l.compare_at_price, l.available, l.currency, l.captured_at, l.raw_payload_path,
+                     l.prev_price AS prev_price,
                      fx.rate_to_base AS rate_to_base,
                      fx.rate_to_usd AS rate_to_usd,
                      CASE
@@ -472,18 +509,24 @@ class BoardQueryService:
                      {kpi_down_expr} AS kpi_down,
                      {kpi_up_expr} AS kpi_up,
                      CASE WHEN IFNULL(l.available, 0) = 0 THEN 1 ELSE 0 END AS kpi_oos,
-                     CASE WHEN v.first_seen_at IS NOT NULL AND v.first_seen_at >= ? THEN 1 ELSE 0 END AS kpi_new,
+                     CASE
+                       WHEN v.first_seen_at IS NOT NULL AND v.first_seen_at >= ?
+                            AND sb.baseline_date IS NOT NULL
+                            AND date(v.first_seen_at, '+8 hours') > sb.baseline_date
+                       THEN 1 ELSE 0
+                     END AS kpi_new,
                      CASE WHEN fx.rate_to_base IS NULL THEN 1 ELSE 0 END AS fx_missing
               FROM variant_latest l
               JOIN variants v ON v.id = l.variant_id
               JOIN products p ON p.id = v.product_id
               JOIN sites s ON s.id = v.site_id
+              LEFT JOIN site_baseline sb ON sb.site_id = v.site_id
               LEFT JOIN fx ON fx.currency = UPPER(COALESCE(l.currency, 'USD'))
               {prev_join}
               {base_where}
             )
         """
-        cte_args: list[Any] = [*fx_args, *prev_args, cutoff, *base_args]
+        cte_args: list[Any] = [*fx_args, *prev_args, project_id, cutoff, *base_args]
 
         where_sql = ""
         where_args: list[Any] = []
@@ -613,7 +656,23 @@ class BoardQueryService:
             try:
                 cutoff = datetime.now(timezone.utc) - timedelta(days=days)
                 fs = datetime.fromisoformat(first_seen.replace("Z", "+00:00"))
-                kpi_new = fs >= cutoff
+                if fs >= cutoff:
+                    site_id = row.get("site_id")
+                    baseline = None
+                    if site_id:
+                        br = self.repo.conn.execute(
+                            """
+                            SELECT MIN(date(first_seen_at, '+8 hours')) AS baseline_date
+                            FROM variants
+                            WHERE site_id=? AND first_seen_at IS NOT NULL AND TRIM(first_seen_at) != ''
+                            """,
+                            (site_id,),
+                        ).fetchone()
+                        baseline = br["baseline_date"] if br else None
+                    fs_date = self.repo.conn.execute(
+                        "SELECT date(?, '+8 hours') AS d", (first_seen,)
+                    ).fetchone()["d"]
+                    kpi_new = baseline is not None and fs_date is not None and fs_date > baseline
             except Exception:
                 kpi_new = False
         row.update(
@@ -691,10 +750,13 @@ class BoardQueryService:
             "title": r.get("title"),
             "brand": r.get("brand"),
             "site_id": r.get("site_id"),
+            "region": r.get("region"),
             "base_url": r.get("base_url"),
+            "option_values": r.get("option_values"),
             "featured_image": r.get("featured_image"),
             "source_url": r.get("source_url"),
             "price": r.get("price"),
+            "prev_price": r.get("prev_price"),
             "compare_at_price": r.get("compare_at_price"),
             "price_base": r.get("price_base"),
             "currency": r.get("currency"),
@@ -709,39 +771,92 @@ class BoardQueryService:
             "fx_missing": bool(r.get("fx_missing")),
         }
 
-    def _insight(self, project_id: str, f: QueryFilter, snap: FxSnapshot) -> dict[str, Any]:
-        days = f.days or 7
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        events = [
-            dict(e)
-            for e in self.repo.conn.execute(
-                """
-                SELECT e.event_type, e.price, e.prev_price, e.currency, e.captured_at,
-                       p.title, s.brand, e.variant_id
-                FROM variant_events e
-                JOIN variants v ON v.id = e.variant_id
-                JOIN products p ON p.id = v.product_id
-                JOIN sites s ON s.id = e.site_id
-                WHERE e.project_id=? AND e.captured_at >= ?
-                ORDER BY e.captured_at DESC LIMIT 20
-                """,
-                (project_id, cutoff),
-            ).fetchall()
-        ]
-        brand_drops: dict[str, int] = {}
-        for e in events:
-            if e.get("event_type") == "降价":
-                brand_drops[e["brand"]] = brand_drops.get(e["brand"], 0) + 1
-        # Trend from already-materialized overview slice when present; else cheap 1-pass SQL.
-        trend: list[dict[str, Any]] = []
+    def _count_kpi_new(self, project_id: str, cutoff: str) -> int:
+        """Scheme C new count over current _ov_enriched filter set (variants aggregate only)."""
         try:
             has_tmp = self.repo.conn.execute(
                 "SELECT 1 FROM sqlite_temp_master WHERE name='_ov_enriched'"
             ).fetchone()
         except Exception:
             has_tmp = None
+        if not has_tmp:
+            return 0
+        row = self.repo.conn.execute(
+            """
+            WITH site_baseline AS (
+              SELECT site_id, MIN(date(first_seen_at, '+8 hours')) AS baseline_date
+              FROM variants
+              WHERE project_id=? AND first_seen_at IS NOT NULL AND first_seen_at != ''
+              GROUP BY site_id
+            )
+            SELECT COUNT(*) AS n
+            FROM _ov_enriched ov
+            JOIN variants v ON v.id = ov.variant_id
+            LEFT JOIN site_baseline sb ON sb.site_id = v.site_id
+            WHERE v.first_seen_at IS NOT NULL AND v.first_seen_at >= ?
+              AND sb.baseline_date IS NOT NULL
+              AND date(v.first_seen_at, '+8 hours') > sb.baseline_date
+            """,
+            (project_id, cutoff),
+        ).fetchone()
+        return int(row["n"] or 0) if row else 0
+
+    def _insight(self, project_id: str, f: QueryFilter, snap: FxSnapshot) -> dict[str, Any]:
+        days = f.days or 7
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            has_tmp = self.repo.conn.execute(
+                "SELECT 1 FROM sqlite_temp_master WHERE name='_ov_enriched'"
+            ).fetchone()
+        except Exception:
+            has_tmp = None
+        # Scope to current filter set; drop baseline-day first-seen noise (prev_price NULL + 变更).
         if has_tmp:
-            # Approximate trend point: current avg of non-anomaly (single point is enough for strip)
+            # Index-friendly: walk recent project events, EXISTS filter set, stop at 20.
+            events = [
+                dict(e)
+                for e in self.repo.conn.execute(
+                    """
+                    SELECT e.event_type, e.price, e.prev_price, e.currency, e.captured_at,
+                           p.title, s.brand, e.variant_id
+                    FROM variant_events e
+                    JOIN variants v ON v.id = e.variant_id
+                    JOIN products p ON p.id = v.product_id
+                    JOIN sites s ON s.id = e.site_id
+                    WHERE e.project_id=? AND e.captured_at >= ?
+                      AND EXISTS (SELECT 1 FROM _ov_enriched ov WHERE ov.variant_id = e.variant_id)
+                      AND NOT (
+                        e.prev_price IS NULL
+                        AND e.event_type IN ('变更', '新品', '首次入库')
+                      )
+                    ORDER BY e.captured_at DESC LIMIT 20
+                    """,
+                    (project_id, cutoff),
+                ).fetchall()
+            ]
+        else:
+            events = [
+                dict(e)
+                for e in self.repo.conn.execute(
+                    """
+                    SELECT e.event_type, e.price, e.prev_price, e.currency, e.captured_at,
+                           p.title, s.brand, e.variant_id
+                    FROM variant_events e
+                    JOIN variants v ON v.id = e.variant_id
+                    JOIN products p ON p.id = v.product_id
+                    JOIN sites s ON s.id = e.site_id
+                    WHERE e.project_id=? AND e.captured_at >= ?
+                    ORDER BY e.captured_at DESC LIMIT 20
+                    """,
+                    (project_id, cutoff),
+                ).fetchall()
+            ]
+        brand_drops: dict[str, int] = {}
+        for e in events:
+            if e.get("event_type") == "降价":
+                brand_drops[e["brand"]] = brand_drops.get(e["brand"], 0) + 1
+        trend: list[dict[str, Any]] = []
+        if has_tmp:
             row = self.repo.conn.execute(
                 "SELECT AVG(price_base) AS avg_base FROM _ov_enriched WHERE is_anomaly=0 AND price_base IS NOT NULL"
             ).fetchone()
@@ -774,6 +889,7 @@ class BoardQueryService:
                 ).fetchall()
             ]
         return {
+            "title": "当前筛选异动",
             "events": events,
             "brand_drops": [{"brand": k, "count": v} for k, v in sorted(brand_drops.items(), key=lambda x: -x[1])],
             "daily_avg_trend": trend,

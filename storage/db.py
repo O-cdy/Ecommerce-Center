@@ -60,6 +60,9 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_variants_project ON variants(project_id)")
     conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_variants_project_sku ON variants(project_id, sku)"
+    )
+    conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_latest_project_captured ON variant_latest(project_id, captured_at DESC)"
     )
     conn.execute(

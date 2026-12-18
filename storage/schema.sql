@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS variants (
 );
 
 CREATE INDEX IF NOT EXISTS idx_variants_product ON variants(product_id);
+CREATE INDEX IF NOT EXISTS idx_variants_project_sku ON variants(project_id, sku);
 
 CREATE TABLE IF NOT EXISTS variant_latest (
   variant_id TEXT PRIMARY KEY REFERENCES variants(id),

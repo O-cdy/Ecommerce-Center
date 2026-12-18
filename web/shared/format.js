@@ -24,6 +24,7 @@ export function formatDateTime(iso) {
   }
 }
 
+/** All stored amounts are ×100 (incl. JPY/KRW/CLP). Always ÷100; Intl picks fraction digits. */
 export function formatMoney(cents, currency) {
   if (cents == null || cents === "") return "—";
   const n = Number(cents) / 100;
@@ -49,6 +50,36 @@ export function formatDelta(delta, currency) {
   return sign + formatMoney(delta, currency);
 }
 
+/** Percent day-change from native cents; zero → "0%", missing → "—". */
+export function formatDeltaPct(price, prevPrice) {
+  if (price == null || prevPrice == null || Number(prevPrice) === 0) return "—";
+  const pct = ((Number(price) - Number(prevPrice)) / Math.abs(Number(prevPrice))) * 100;
+  if (!Number.isFinite(pct)) return "—";
+  if (Math.abs(pct) < 0.05) return "0%";
+  const sign = pct > 0 ? "+" : "";
+  return `${sign}${pct.toFixed(1)}%`;
+}
+
+/** Parse event detail `"{cents}"` or `"{prev}→{price}"` into display via formatMoney. */
+export function formatEventDetail(detail, currency) {
+  if (detail == null || detail === "") return "";
+  const s = String(detail).trim();
+  const range = /^(\d+)→(\d+)$/.exec(s);
+  if (range) {
+    return `${formatMoney(Number(range[1]), currency)}→${formatMoney(Number(range[2]), currency)}`;
+  }
+  if (/^\d+$/.test(s)) return formatMoney(Number(s), currency);
+  return s;
+}
+
 if (typeof window !== "undefined") {
-  window.SIFormat = { formatMoney, formatBase, formatDiscount, formatDelta, formatDateTime };
+  window.SIFormat = {
+    formatMoney,
+    formatBase,
+    formatDiscount,
+    formatDelta,
+    formatDeltaPct,
+    formatEventDetail,
+    formatDateTime,
+  };
 }

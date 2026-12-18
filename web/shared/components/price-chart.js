@@ -84,6 +84,20 @@ export function renderPriceChart(
   svg.setAttribute("role", "img");
   svg.dataset.mode = "daily";
 
+  // Y-axis end ticks
+  for (const [val, anchor] of [
+    [max, pad],
+    [min, h - pad],
+  ]) {
+    const t = document.createElementNS(svgNS, "text");
+    t.setAttribute("x", "4");
+    t.setAttribute("y", String(anchor + (anchor === pad ? 10 : -2)));
+    t.setAttribute("class", "pt-label");
+    t.setAttribute("font-size", "10");
+    t.textContent = formatMoney(val, cur);
+    svg.appendChild(t);
+  }
+
   function polyline(valsArr, cls) {
     const pts = valsArr
       .map((v, i) => (v == null ? null : `${xs[i]},${y(v)}`))
@@ -122,11 +136,15 @@ export function renderPriceChart(
     );
   }
 
+  const legend = el("div", { className: "chart-legend" }, [
+    el("span", { className: "lg-price", text: "到手价" }),
+    el("span", { className: "lg-compare", text: "划线价" }),
+  ]);
   const tip = el("div", {
     className: "chart-tip muted",
     text: `${points[0].date} → ${points[points.length - 1].date}`,
   });
-  root.append(svg, tip);
+  root.append(legend, svg, tip);
 
   svg.addEventListener("mousemove", (ev) => {
     const rect = svg.getBoundingClientRect();

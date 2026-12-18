@@ -24,7 +24,6 @@ export function renderFilterBar(root, { state, facets = {}, onChange } = {}) {
     {
       onChange: (e) => {
         const nextBrand = e.target.value;
-        // Cascade: clear site if it no longer belongs to selected brand
         let nextSite = state.siteId || "";
         if (nextBrand && nextSite) {
           const match = (facets.sites || []).find((s) => s.value === nextSite);
@@ -84,11 +83,24 @@ export function renderFilterBar(root, { state, facets = {}, onChange } = {}) {
     el("option", { value: "desc", selected: state.order === "desc", text: "降序" }),
     el("option", { value: "asc", selected: state.order === "asc", text: "升序" }),
   ]);
-  const promo = el("select", { onChange: (e) => onChange({ promo: e.target.value, offset: 0 }) }, [
-    el("option", { value: "", selected: !state.promo, text: "促销不限" }),
-    el("option", { value: "true", selected: state.promo === "true", text: "仅促销" }),
-    el("option", { value: "false", selected: state.promo === "false", text: "非促销" }),
-  ]);
+  const promo = el(
+    "select",
+    {
+      onChange: (e) => {
+        const v = e.target.value;
+        // Unify with KPI promo: true → kpi=promo; else clear kpi if it was promo
+        const next = { promo: v, offset: 0 };
+        if (v === "true") next.kpi = "promo";
+        else if (state.kpi === "promo") next.kpi = "";
+        onChange(next);
+      },
+    },
+    [
+      el("option", { value: "", selected: !state.promo, text: "促销不限" }),
+      el("option", { value: "true", selected: state.promo === "true" || state.kpi === "promo", text: "仅促销" }),
+      el("option", { value: "false", selected: state.promo === "false", text: "非促销" }),
+    ]
+  );
 
   bar.append(
     field("关键词", q),
@@ -101,4 +113,49 @@ export function renderFilterBar(root, { state, facets = {}, onChange } = {}) {
     field("促销", promo)
   );
   root.appendChild(bar);
+
+  const chips = [];
+  if (state.q) chips.push(["关键词", state.q, { q: "" }]);
+  if (state.brand) chips.push(["品牌", state.brand, { brand: "", siteId: "" }]);
+  if (state.siteId) {
+    const lab = (facets.sites || []).find((s) => s.value === state.siteId);
+    chips.push(["站点", lab?.label || state.siteId, { siteId: "" }]);
+  }
+  if (state.promo === "true" || state.kpi === "promo") chips.push(["促销", "仅促销", { promo: "", kpi: "" }]);
+  if (state.promo === "false") chips.push(["促销", "非促销", { promo: "" }]);
+  if (state.kpi && state.kpi !== "promo") chips.push(["KPI", state.kpi, { kpi: "" }]);
+  if (chips.length) {
+    const row = el("div", { className: "filter-chips" });
+    for (const [k, v, clearPartial] of chips) {
+      row.appendChild(
+        el("button", {
+          type: "button",
+          className: "filter-chip",
+          text: `${k}: ${v} ×`,
+          onClick: () => onChange({ ...clearPartial, offset: 0 }),
+        })
+      );
+    }
+    row.appendChild(
+      el("button", {
+        type: "button",
+        className: "btn wide",
+        text: "清空筛选",
+        onClick: () =>
+          onChange({
+            q: "",
+            brand: "",
+            siteId: "",
+            promo: "",
+            kpi: "",
+            available: "",
+            everAvailable: "",
+            priceMin: "",
+            priceMax: "",
+            offset: 0,
+          }),
+      })
+    );
+    root.appendChild(row);
+  }
 }
