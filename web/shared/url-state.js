@@ -20,6 +20,7 @@ const KEYS = [
   "variant_id",
   "insight",
   "host",
+  "layout",
 ];
 
 export function readState(search = location.search) {
@@ -44,6 +45,7 @@ export function readState(search = location.search) {
     variantId: sp.get("variant_id") || "",
     insightCollapsed: sp.get("insight") === "0",
     host: sp.get("host") || "",
+    layout: sp.get("layout") || "",
   };
   if (![50, 100, 200].includes(st.limit)) st.limit = 50;
   return st;
@@ -71,6 +73,7 @@ export function writeState(st, { replace = true } = {}) {
     variant_id: st.variantId,
     insight: st.insightCollapsed ? "0" : "",
     host: st.host,
+    layout: st.layout,
   };
   for (const [k, v] of Object.entries(map)) {
     if (v == null || v === "" || v === false) continue;

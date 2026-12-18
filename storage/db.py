@@ -14,17 +14,25 @@ _COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
     ("jobs", "products_seen", "INTEGER"),
     ("jobs", "variants_seen", "INTEGER"),
     ("jobs", "progress_json", "TEXT"),
+    ("variant_latest", "prev_price", "INTEGER"),
+    ("variant_latest", "prev_business_date", "TEXT"),
+    ("variant_latest", "delta_native", "INTEGER"),
 ]
 
 
 def connect(db_path: str | Path) -> sqlite3.Connection:
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
+    # check_same_thread=False: FastAPI runs sync deps in a threadpool and may
+    # finalize the Depends generator on a different thread than the handler.
+    conn = sqlite3.connect(
+        str(path), timeout=30.0, isolation_level=None, check_same_thread=False
+    )
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA temp_store=MEMORY")
     return conn
 
 
@@ -53,6 +61,12 @@ def migrate_schema(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_variants_project ON variants(project_id)")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_latest_project_captured ON variant_latest(project_id, captured_at DESC)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_latest_project_delta ON variant_latest(project_id, delta_native)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_events_project_captured ON variant_events(project_id, captured_at DESC)"
     )
 
 

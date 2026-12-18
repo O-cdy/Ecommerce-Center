@@ -1,5 +1,18 @@
 # 开发变更
 
+## 2026-12-18T03:51:44Z
+
+精准收口（M1–M4，基线 `0f52f38`）：Shell 外层 `layout=desktop|narrow` 透传；窄屏自然纵滚 / 桌面单屏；1280 filter 无横溢；rail 仅 matchMedia。`variant_latest.prev_*`/`delta_native` 写时落库 + 幂等回填；`/skus` 延迟物化；`Depends(get_repo)` + `check_same_thread=False`；overview KPI 走写时 delta。form 默认 None、新建 classify；`state-banner[hidden]`、Insight `•` 对齐。正式库仅 ALTER+prev 回填（20332 / prev 10244 / excluded 296 / form 40·7·2 / next_run=2026-12-19T06:00+08）。
+
+### 测试清单
+- [x] `pytest` 62 绿
+- [x] `bench_board_query.py` 2d + `--days 30` BENCH_OK（P95≤216）
+- [x] `backfill_variant_prev.py` dry-run + `--apply-prod`
+- [x] `http_skus_bench.py --rounds 9` HTTP_BENCH_OK（P95_max≈155）
+- [x] `smoke_collect.py` SMOKE_OK（PROD_DB_UNCHANGED）
+- [x] `accept_browser.py` ×2 ACCEPT_BROWSER_OK
+- [x] 截图 `data/accept-artifacts/seal-1440-shell.png`、`seal-390-first.png`、`seal-390-scrolled-sku.png`
+
 ## 2026-12-17T14:50:00Z
 
 49 站后收口（M1–M5）：窄屏 Shell 默认 `rail-collapsed`；`/skus` 单次物化 + 60 日窗口 prev（天数少于 2 则短路）+ 索引，`bench_board_query` 全路径 P95≤250；`host=shell` 单 header / 筛一行 / 分页贴底 / `formatDateTime` 上海时区；Admin 分段计数与窄屏卡片；`upsert_site` 幂等保留 region/currency，`classify_site_url` www→US 及 www+ccTLD；`backfill_site_meta` 正式库 49 region / currency 回填且不清空。验收：pytest 60；smoke + accept×2 `PROD_DB_UNCHANGED`；HTTP 清洁跑 P95_max≈242ms；`next_run=2026-12-18T06:00+08`；变体 20332 / excluded 296 不变。截图与 HTTP 表见 `data/accept-artifacts/`（gitignore）。

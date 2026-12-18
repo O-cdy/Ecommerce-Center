@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from app.paths import get_db_path, ensure_data_dirs
 from app.site_order import interleave_by_brand
-from storage.db import connect, init_db
+from storage.db import connect
 from storage.repository import Repository
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -63,7 +63,6 @@ class DailyScheduler:
     def _enqueue_daily(self) -> None:
         ensure_data_dirs()
         conn = connect(get_db_path())
-        init_db(conn)
         repo = Repository(conn)
         # Sync FX before enqueue so board day-cut has a fresh quote.
         try:

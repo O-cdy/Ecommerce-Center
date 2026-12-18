@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from api.deps import get_repo
+from storage.repository import Repository
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -15,14 +16,16 @@ class JobIn(BaseModel):
 
 
 @router.get("")
-def list_jobs(project_id: str | None = None, limit: int = 50):
-    repo = get_repo()
+def list_jobs(
+    project_id: str | None = None,
+    limit: int = 50,
+    repo: Repository = Depends(get_repo),
+):
     return {"jobs": repo.list_jobs(project_id, limit=limit)}
 
 
 @router.post("")
-def create_job(body: JobIn):
-    repo = get_repo()
+def create_job(body: JobIn, repo: Repository = Depends(get_repo)):
     if not repo.get_project(body.project_id):
         raise HTTPException(404, "project not found")
     site_ids = body.site_ids

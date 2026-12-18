@@ -138,7 +138,7 @@ class Repository:
         brand: str,
         base_url: str,
         region: str | None = None,
-        form: str = "独立域",
+        form: str | None = None,
         currency: str | None = None,
         enabled: bool = False,
         is_shopify: bool | None = None,
@@ -169,7 +169,7 @@ class Repository:
                 enabled_flag = 1 if enabled else 0
                 region_v = region
                 currency_v = currency
-                form_v = form
+                form_v = form if form is not None else (prev.get("form") or "独立域")
                 brand_v = brand
             self.conn.execute(
                 """
@@ -200,6 +200,12 @@ class Repository:
                 ),
             )
             return sid
+        form_ins = form
+        if form_ins is None:
+            from discovery.root_domain import classify_site_url
+
+            meta = classify_site_url(base_url)
+            form_ins = (meta.form if meta else None) or "独立域"
         self.conn.execute(
             """
             INSERT INTO sites(
@@ -214,7 +220,7 @@ class Repository:
                 brand,
                 region,
                 base_url,
-                form,
+                form_ins,
                 currency,
                 1 if enabled else 0,
                 None if is_shopify is None else (1 if is_shopify else 0),
@@ -454,6 +460,12 @@ class Repository:
                     )
                     inserted_events += 1
                 self._upsert_daily(variant_id, project_id, site_id, business_date, fact)
+                self._refresh_latest_prev(
+                    variant_id,
+                    business_date=business_date,
+                    currency=fact.currency,
+                    price=fact.price,
+                )
                 upserted += 1
             self.conn.execute("COMMIT")
         except Exception:
@@ -676,6 +688,54 @@ class Repository:
         ).fetchone()
         prev = dict(prev_row) if prev_row else None
         return product_id, variant_id, prev
+
+    def _refresh_latest_prev(
+        self,
+        variant_id: str,
+        *,
+        business_date: str,
+        currency: str | None,
+        price: int | None,
+    ) -> None:
+        """Write-time prior daily: strictly earlier business_date, same currency, priced > 0.
+
+        Never copies the previous variant_latest.price (same-day recollect must not use it).
+        """
+        cur = (currency or "USD").upper() if currency else "USD"
+        row = self.conn.execute(
+            """
+            SELECT min_effective_price, business_date
+            FROM variant_daily
+            WHERE variant_id=?
+              AND UPPER(IFNULL(currency, 'USD'))=?
+              AND business_date < ?
+              AND min_effective_price IS NOT NULL
+              AND min_effective_price > 0
+            ORDER BY business_date DESC
+            LIMIT 1
+            """,
+            (variant_id, cur, business_date),
+        ).fetchone()
+        if row is None or price is None:
+            self.conn.execute(
+                """
+                UPDATE variant_latest
+                SET prev_price=NULL, prev_business_date=NULL, delta_native=NULL
+                WHERE variant_id=?
+                """,
+                (variant_id,),
+            )
+            return
+        prev_price = int(row["min_effective_price"])
+        delta = int(price) - prev_price
+        self.conn.execute(
+            """
+            UPDATE variant_latest
+            SET prev_price=?, prev_business_date=?, delta_native=?
+            WHERE variant_id=?
+            """,
+            (prev_price, row["business_date"], delta, variant_id),
+        )
 
     def _upsert_daily(
         self,

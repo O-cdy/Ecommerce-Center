@@ -95,6 +95,76 @@ def test_batch_upsert_preserves_enabled_and_probe(tmp_path):
     assert again["currency"] == "USD"
 
 
+def test_batch_and_post_preserve_form_and_classify_new(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.paths import ensure_data_dirs, get_db_path
+    import os
+
+    os.environ["SHOP_INTEL_DB_PATH"] = str(tmp_path / "t.sqlite3")
+    os.environ["SHOP_INTEL_RAW_DIR"] = str(tmp_path / "raw")
+    ensure_data_dirs()
+    conn = connect(get_db_path())
+    init_db(conn)
+    repo = Repository(conn)
+    repo.upsert_project("p1", "P1")
+    sid_sub = repo.upsert_site(
+        site_id=None,
+        project_id="p1",
+        brand="Jackery",
+        base_url="https://de.jackery.com",
+        region="DE",
+        form="子域名",
+        currency="EUR",
+        enabled=True,
+        probe_status="pass",
+    )
+    sid_root = repo.upsert_site(
+        site_id=None,
+        project_id="p1",
+        brand="J",
+        base_url="https://jackery.jp",
+        region="JP",
+        form="根域",
+        currency="JPY",
+        enabled=True,
+        probe_status="pass",
+    )
+    conn.close()
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/projects/p1/sites/batch",
+            json={
+                "brand": "Jackery",
+                "sites": [
+                    {"brand": "Jackery", "base_url": "https://de.jackery.com"},
+                    {"brand": "J", "base_url": "https://jackery.jp"},
+                ],
+            },
+        )
+        assert r.status_code == 200
+        r2 = client.post(
+            "/api/projects/p1/sites",
+            json={"brand": "BLUETTI", "base_url": "https://www.bluettipower.com"},
+        )
+        assert r2.status_code == 200
+        created = r2.json()["site"]
+        assert created["form"] in ("独立域", "根域")
+        assert created["region"] == "US"
+    conn = connect(get_db_path())
+    repo = Repository(conn)
+    sub = repo.get_site(sid_sub)
+    root = repo.get_site(sid_root)
+    conn.close()
+    assert sub["form"] == "子域名"
+    assert sub["region"] == "DE"
+    assert sub["currency"] == "EUR"
+    assert sub["enabled"] in (1, True)
+    assert sub["probe_status"] == "pass"
+    assert root["form"] == "根域"
+    assert root["region"] == "JP"
+
+
 def test_classify_www_com_defaults_us():
     from discovery.root_domain import classify_site_url
 

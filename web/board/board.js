@@ -21,6 +21,13 @@ let navSeq = 0;
 function applyHost() {
   const h = state.host || "app";
   document.body.dataset.host = ["app", "shell", "export"].includes(h) ? h : "app";
+  // Shell passes outer-viewport layout so iframe width (e.g. 1060 under 1280+rail) does not
+  // flip desktop lock vs narrow scroll incorrectly.
+  if (h === "shell" && (state.layout === "desktop" || state.layout === "narrow")) {
+    document.body.dataset.layout = state.layout;
+  } else {
+    delete document.body.dataset.layout;
+  }
 }
 
 async function loadOverview(force = false) {

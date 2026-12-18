@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from analytics.cache import invalidate
 from api.deps import get_repo
+from storage.repository import Repository
 from collectors.price.probe import probe_shopify_ratio
 from discovery.fetch import fetch_text
 from discovery.root_domain import classify_site_url, discover_sites, normalize_base_url
@@ -16,7 +17,7 @@ class SiteIn(BaseModel):
     brand: str
     base_url: str
     region: str | None = None
-    form: str = "独立域"
+    form: str | None = None
     currency: str | None = None
     enabled: bool = False
 
@@ -32,35 +33,33 @@ class BatchIn(BaseModel):
 
 
 @router.get("")
-def list_sites(project_id: str):
-    repo = get_repo()
+def list_sites(project_id: str, repo: Repository = Depends(get_repo)):
     if not repo.get_project(project_id):
         raise HTTPException(404, "project not found")
     return {"sites": repo.list_sites(project_id)}
 
 
 @router.post("")
-def add_site(project_id: str, body: SiteIn):
-    repo = get_repo()
+def add_site(project_id: str, body: SiteIn, repo: Repository = Depends(get_repo)):
     if not repo.get_project(project_id):
         raise HTTPException(404, "project not found")
     base = normalize_base_url(body.base_url)
+    meta = classify_site_url(base)
     sid = repo.upsert_site(
         site_id=None,
         project_id=project_id,
         brand=body.brand,
         base_url=base,
-        region=body.region,
+        region=body.region if body.region is not None else (meta.region if meta else None),
         form=body.form,
-        currency=body.currency,
+        currency=body.currency if body.currency is not None else (meta.currency if meta else None),
         enabled=body.enabled,
     )
     return {"ok": True, "site": repo.get_site(sid)}
 
 
 @router.post("/discover")
-def discover(project_id: str, body: DiscoverIn):
-    repo = get_repo()
+def discover(project_id: str, body: DiscoverIn, repo: Repository = Depends(get_repo)):
     if not repo.get_project(project_id):
         raise HTTPException(404, "project not found")
     try:
@@ -84,8 +83,7 @@ def discover(project_id: str, body: DiscoverIn):
 
 
 @router.post("/batch")
-def batch_add(project_id: str, body: BatchIn):
-    repo = get_repo()
+def batch_add(project_id: str, body: BatchIn, repo: Repository = Depends(get_repo)):
     if not repo.get_project(project_id):
         raise HTTPException(404, "project not found")
     created = []
@@ -98,7 +96,7 @@ def batch_add(project_id: str, body: BatchIn):
             brand=body.brand or s.brand,
             base_url=base,
             region=s.region if s.region is not None else (meta.region if meta else None),
-            form=s.form or (meta.form if meta else "独立域"),
+            form=s.form,
             currency=s.currency if s.currency is not None else (meta.currency if meta else None),
             enabled=False,
         )
@@ -121,8 +119,7 @@ class BatchActionIn(BaseModel):
 
 
 @router.post("/batch-action")
-def batch_action(project_id: str, body: BatchActionIn):
-    repo = get_repo()
+def batch_action(project_id: str, body: BatchActionIn, repo: Repository = Depends(get_repo)):
     if not repo.get_project(project_id):
         raise HTTPException(404, "project not found")
     succeeded: list[str] = []
@@ -173,8 +170,7 @@ def batch_action(project_id: str, body: BatchActionIn):
 
 
 @router.patch("/{site_id}")
-def patch_site(project_id: str, site_id: str, body: SitePatch):
-    repo = get_repo()
+def patch_site(project_id: str, site_id: str, body: SitePatch, repo: Repository = Depends(get_repo)):
     site = repo.get_site(site_id)
     if not site or site["project_id"] != project_id:
         raise HTTPException(404, "site not found")
@@ -193,8 +189,7 @@ def patch_site(project_id: str, site_id: str, body: SitePatch):
 
 
 @router.delete("/{site_id}")
-def remove_site(project_id: str, site_id: str):
-    repo = get_repo()
+def remove_site(project_id: str, site_id: str, repo: Repository = Depends(get_repo)):
     site = repo.get_site(site_id)
     if not site or site["project_id"] != project_id:
         raise HTTPException(404, "site not found")
@@ -205,8 +200,7 @@ def remove_site(project_id: str, site_id: str):
 
 
 @router.post("/{site_id}/probe")
-def probe_site(project_id: str, site_id: str):
-    repo = get_repo()
+def probe_site(project_id: str, site_id: str, repo: Repository = Depends(get_repo)):
     site = repo.get_site(site_id)
     if not site or site["project_id"] != project_id:
         raise HTTPException(404, "site not found")

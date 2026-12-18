@@ -79,23 +79,25 @@ thead th { position: sticky; top: 0; background: var(--si-surface); z-index: 1; 
 .insight-list li { margin: 2px 0; line-height: 1.35; word-break: break-word; }
 .fx-meta-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 42vw; }
 .filter-bar {
-  display: flex; flex-wrap: nowrap; gap: 6px; align-items: end; overflow-x: auto;
+  display: flex; flex-wrap: nowrap; gap: 4px; align-items: end; overflow-x: hidden;
 }
 .filter-bar .field.inline { margin: 0; flex: none; white-space: nowrap; }
 .filter-bar .field.inline span { font-size: 11px; }
 .filter-bar .field.inline input,
 .filter-bar .field.inline select {
-  padding: 4px 6px; font-size: 12px; max-width: 140px;
+  padding: 3px 5px; font-size: 12px; max-width: 112px;
 }
 @media (max-width: 767px) {
-  .filter-bar { flex-wrap: wrap; }
+  .filter-bar { flex-wrap: wrap; overflow-x: visible; }
 }
 .table-host { flex: 1; min-height: 0; overflow: auto; }
 .state-banner { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--si-line); display: flex; gap: 8px; align-items: center; }
+.state-banner[hidden] { display: none !important; }
 .state-banner.loading { background: var(--si-info-soft); }
 .state-banner.empty { background: var(--si-soft); }
 .state-banner.error { background: var(--si-bad-soft); color: var(--si-bad); }
 .linkish { background: none; border: 0; color: var(--si-accent); cursor: pointer; padding: 0; font: inherit; text-align: left; }
+.insight-list .linkish { display: inline; text-align: left; }
 .row-anomaly { background: var(--si-warn-soft); }
 
 .sku-drawer {
@@ -160,11 +162,8 @@ body[data-host="export"] {
 }
 
 /* Embedded in Shell iframe: hide duplicate brand/project; keep compact tools */
-html:has(body[data-host="shell"]) {
-  height: 100%; overflow: hidden;
-}
 body[data-host="shell"] {
-  display: flex; flex-direction: column; height: 100vh; max-height: 100vh; overflow: hidden; margin: 0;
+  display: flex; flex-direction: column; margin: 0;
 }
 body[data-host="shell"] .board-brand,
 body[data-host="shell"] .chrome-seg.board-only { display: none !important; }
@@ -175,17 +174,41 @@ body[data-host="shell"] .board-tools { margin-left: 0; width: 100%; justify-cont
 body[data-host="shell"] .fx-meta-text {
   max-width: 55vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-body[data-host="shell"] .board-host.pane {
-  flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column;
-}
 body[data-host="shell"] .kpi-strip-host,
 body[data-host="shell"] .insight-strip-host,
 body[data-host="shell"] .filter-bar-host,
 body[data-host="shell"] .state-banner {
   flex: none;
 }
-body[data-host="shell"] .table-host { flex: 1; min-height: 0; overflow: auto; }
 body[data-host="shell"] .pager-host { flex: none; }
+
+/* Desktop lock: outer Shell layout=desktop (not iframe width) */
+html:has(body[data-host="shell"][data-layout="desktop"]) {
+  height: 100%; overflow: hidden;
+}
+body[data-host="shell"][data-layout="desktop"] {
+  height: 100vh; max-height: 100vh; overflow: hidden;
+}
+body[data-host="shell"][data-layout="desktop"] .board-host.pane {
+  flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column;
+}
+body[data-host="shell"][data-layout="desktop"] .table-host {
+  flex: 1; min-height: 0; overflow: auto;
+}
+
+/* Narrow: natural page scroll so SKU cards + pager are reachable */
+html:has(body[data-host="shell"][data-layout="narrow"]) {
+  height: auto; overflow: auto;
+}
+body[data-host="shell"][data-layout="narrow"] {
+  height: auto; max-height: none; overflow-x: hidden; overflow-y: visible;
+}
+body[data-host="shell"][data-layout="narrow"] .board-host.pane {
+  flex: none; overflow: visible; display: flex; flex-direction: column;
+}
+body[data-host="shell"][data-layout="narrow"] .table-host {
+  flex: none; overflow: visible;
+}
 
 @media (max-width: 1099px) {
   .brand-sub { display: none; }

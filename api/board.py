@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from analytics.filters import QueryFilter
 from analytics.query import BoardQueryService
 from api.deps import get_repo
+from storage.repository import Repository
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["board"])
 
@@ -68,8 +69,8 @@ def overview(
     ever_available: str | None = None,
     price_min: float | None = None,
     price_max: float | None = None,
+    repo: Repository = Depends(get_repo),
 ):
-    repo = get_repo()
     if not repo.get_project(project_id):
         raise HTTPException(404, "project not found")
     flt = _base_filter(
@@ -104,8 +105,8 @@ def list_skus(
     limit: int = 50,
     offset: int = 0,
     display: str = "native",
+    repo: Repository = Depends(get_repo),
 ):
-    repo = get_repo()
     if not repo.get_project(project_id):
         raise HTTPException(404, "project not found")
     if limit not in (50, 100, 200):
@@ -138,8 +139,8 @@ def sku_detail(
     variant_id: str,
     window: str = Query("30"),
     days: int | None = 7,
+    repo: Repository = Depends(get_repo),
 ):
-    repo = get_repo()
     if not repo.get_project(project_id):
         raise HTTPException(404, "project not found")
     flt = QueryFilter(window=window, days=days)

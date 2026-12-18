@@ -38,9 +38,14 @@
     const rail = document.getElementById("shell-rail");
     const RAIL_KEY = "si_rail_collapsed";
     const DESKTOP_MIN = 1100;
+    const desktopMq = window.matchMedia(`(min-width: ${DESKTOP_MIN}px)`);
 
     function isDesktop() {
-      return window.matchMedia(`(min-width: ${DESKTOP_MIN}px)`).matches;
+      return desktopMq.matches;
+    }
+
+    function layoutMode() {
+      return isDesktop() ? "desktop" : "narrow";
     }
 
     function applyRail(collapsed, { persist = false } = {}) {
@@ -65,7 +70,18 @@
       const next = !document.body.classList.contains("rail-collapsed");
       applyRail(next, { persist: true });
     };
-    window.addEventListener("resize", () => syncRailToViewport());
+    // Only sync rail/layout when crossing the width breakpoint — not on height-only resize
+    // (mobile scroll / soft keyboard must not collapse a user-expanded rail).
+    const onDesktopChange = () => {
+      syncRailToViewport();
+      const frame = document.getElementById("board-frame");
+      const id = document.getElementById("project-select")?.value || "";
+      if (id && frame && frame.src && frame.src !== "about:blank") {
+        frame.src = `/web/board/?project_id=${encodeURIComponent(id)}&host=shell&layout=${layoutMode()}`;
+      }
+    };
+    if (desktopMq.addEventListener) desktopMq.addEventListener("change", onDesktopChange);
+    else desktopMq.addListener(onDesktopChange);
     syncRailToViewport();
 
     async function boot() {
@@ -91,7 +107,7 @@
         document.getElementById("project-label").textContent = sel.selectedOptions[0]?.textContent || "—";
         const frame = document.getElementById("board-frame");
         frame.src = id
-          ? `/web/board/?project_id=${encodeURIComponent(id)}&host=shell`
+          ? `/web/board/?project_id=${encodeURIComponent(id)}&host=shell&layout=${layoutMode()}`
           : "about:blank";
         document.getElementById("nav-board").href = id
           ? `/web/board/?project_id=${encodeURIComponent(id)}`

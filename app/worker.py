@@ -12,7 +12,7 @@ from app.site_order import interleave_by_brand, interleave_site_ids
 from collectors.price.probe import probe_shopify_ratio
 from collectors.registry import get_collector
 from models import CollectJob
-from storage.db import connect, init_db
+from storage.db import connect
 from storage.raw_store import purge_raw
 from storage.repository import Repository
 
@@ -50,7 +50,6 @@ class JobWorker:
     def process_one(self) -> bool:
         ensure_data_dirs()
         conn = connect(get_db_path())
-        init_db(conn)
         repo = Repository(conn)
         job = repo.claim_next_job()
         if not job:

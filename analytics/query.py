@@ -29,21 +29,18 @@ class BoardQueryService:
         if hit is not None:
             return hit
         snap = self.fx.resolve_for_project(project_id)
-        # Overview KPI down/up from recent events (cheap); price stats via CTE without full delta window.
-        cte_sql, cte_args, where_sql, where_args, _cutoff = self._enriched_cte(
-            project_id, f, snap, need_delta=False
+        # Narrow numeric CTE (no title/image blobs) — same filter math as /skus.
+        cte_sql, cte_args, where_sql, where_args = self._narrow_sku_cte(
+            project_id, f, snap, apply_kpi=False
         )
-        # Materialize once — avoid re-running VALUES+JOIN three times.
-        # SQLite: CREATE … AS must lead; WITH attaches to the SELECT.
         self.repo.conn.execute("DROP TABLE IF EXISTS _ov_enriched")
-        # cte_sql starts with "WITH ... , enriched AS (...)" — splice into CREATE AS
         cte_body = cte_sql.strip()
         if cte_body.upper().startswith("WITH"):
             create_sql = (
                 f"CREATE TEMP TABLE _ov_enriched AS {cte_body} "
-                f"SELECT is_anomaly, is_valid_promo, kpi_oos, kpi_new, price_base, "
+                f"SELECT is_anomaly, is_valid_promo, kpi_down, kpi_up, kpi_oos, kpi_new, price_base, "
                 f"brand, site_id, region, base_url "
-                f"FROM enriched WHERE 1=1 {where_sql}"
+                f"FROM narrow WHERE 1=1 {where_sql}"
             )
         else:
             create_sql = f"CREATE TEMP TABLE _ov_enriched AS SELECT 1 WHERE 0"
@@ -54,6 +51,8 @@ class BoardQueryService:
                 SELECT
                   SUM(CASE WHEN is_anomaly=1 THEN 1 ELSE 0 END) AS excluded,
                   SUM(CASE WHEN is_valid_promo=1 THEN 1 ELSE 0 END) AS promo,
+                  SUM(CASE WHEN kpi_down=1 THEN 1 ELSE 0 END) AS down,
+                  SUM(CASE WHEN kpi_up=1 THEN 1 ELSE 0 END) AS up,
                   SUM(CASE WHEN kpi_oos=1 THEN 1 ELSE 0 END) AS oos,
                   SUM(CASE WHEN kpi_new=1 THEN 1 ELSE 0 END) AS new,
                   AVG(CASE WHEN is_anomaly=0 AND price_base IS NOT NULL THEN price_base END) AS avg_price_base,
@@ -63,27 +62,6 @@ class BoardQueryService:
                 """
             ).fetchone()
         )
-        days = f.days or 7
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        # Scope event KPI to same site/brand filters when present
-        ev_sql = """
-            SELECT
-              SUM(CASE WHEN e.event_type='降价' THEN 1 ELSE 0 END) AS down,
-              SUM(CASE WHEN e.event_type='涨价' THEN 1 ELSE 0 END) AS up
-            FROM variant_events e
-            JOIN sites s ON s.id = e.site_id
-            WHERE e.project_id=? AND e.captured_at >= ?
-        """
-        ev_args: list[Any] = [project_id, cutoff]
-        if f.site_ids:
-            ph = ",".join("?" * len(f.site_ids))
-            ev_sql += f" AND e.site_id IN ({ph})"
-            ev_args.extend(f.site_ids)
-        if f.brands:
-            ph = ",".join("?" * len(f.brands))
-            ev_sql += f" AND s.brand IN ({ph})"
-            ev_args.extend(f.brands)
-        ev = dict(self.repo.conn.execute(ev_sql, ev_args).fetchone())
         brand_counts = [
             {"value": r["brand"], "count": r["cnt"]}
             for r in self.repo.conn.execute(
@@ -107,8 +85,8 @@ class BoardQueryService:
             )
         sites_facet.sort(key=lambda s: s["label"] or s["value"])
         kpi = {
-            "down": int(ev["down"] or 0),
-            "up": int(ev["up"] or 0),
+            "down": int(agg["down"] or 0),
+            "up": int(agg["up"] or 0),
             "promo": int(agg["promo"] or 0),
             "oos": int(agg["oos"] or 0),
             "new": int(agg["new"] or 0),
@@ -128,42 +106,35 @@ class BoardQueryService:
         return out
 
     def skus(self, project_id: str, flt: QueryFilter) -> dict[str, Any]:
+        """Late materialization: narrow filter/sort/page, then hydrate page text fields."""
         f = flt.normalized()
         snap = self.fx.resolve_for_project(project_id)
-        need_delta = f.kpi in ("down", "up") or f.sort == "delta"
         conn = self.repo.conn
-        if need_delta:
-            self._materialize_prev_daily(project_id)
-        cte_sql, cte_args, where_sql, where_args, _cutoff = self._enriched_cte(
-            project_id, f, snap, need_delta=need_delta, apply_kpi=True
+        narrow_sql, narrow_args, where_sql, where_args = self._narrow_sku_cte(
+            project_id, f, snap, apply_kpi=True
         )
-        # Materialize once — avoid running the enriched CTE twice (COUNT + page).
-        conn.execute("DROP TABLE IF EXISTS _sku_enriched")
-        cte_body = cte_sql.strip()
-        create_sql = (
-            f"CREATE TEMP TABLE _sku_enriched AS {cte_body} "
-            f"SELECT * FROM enriched WHERE 1=1 {where_sql}"
+        conn.execute("DROP TABLE IF EXISTS _sku_narrow")
+        conn.execute(
+            f"CREATE TEMP TABLE _sku_narrow AS {narrow_sql.strip()} "
+            f"SELECT * FROM narrow WHERE 1=1 {where_sql}",
+            [*narrow_args, *where_args],
         )
-        conn.execute(create_sql, [*cte_args, *where_args])
-        if need_delta:
-            conn.execute("DROP TABLE IF EXISTS _sku_prev")
         count_row = dict(
             conn.execute(
-                "SELECT COUNT(*) AS n, SUM(is_anomaly) AS excluded FROM _sku_enriched"
+                "SELECT COUNT(*) AS n, SUM(is_anomaly) AS excluded FROM _sku_narrow"
             ).fetchone()
         )
         total = int(count_row["n"] or 0)
         excluded = int(count_row["excluded"] or 0)
         order_sql = self._order_sql(f)
-        page_rows = [
+        page_narrow = [
             dict(r)
             for r in conn.execute(
-                f"SELECT * FROM _sku_enriched {order_sql} LIMIT ? OFFSET ?",
+                f"SELECT * FROM _sku_narrow {order_sql} LIMIT ? OFFSET ?",
                 (f.limit, f.offset),
             ).fetchall()
         ]
-        if not need_delta:
-            self._attach_page_deltas(page_rows)
+        page_rows = self._hydrate_sku_page(page_narrow)
         skus = [self._sku_payload(self._row_from_sql(r)) for r in page_rows]
         return {
             "skus": skus,
@@ -174,53 +145,149 @@ class BoardQueryService:
             "excluded_anomaly_count": excluded,
         }
 
-    def _materialize_prev_daily(self, project_id: str) -> None:
-        """Prior daily price keyed by (variant_id, cur) on a 60-day slice.
+    def _hydrate_sku_page(self, page_narrow: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not page_narrow:
+            return []
+        ids = [r["variant_id"] for r in page_narrow]
+        ph = ",".join("?" * len(ids))
+        text_rows = {
+            r["variant_id"]: dict(r)
+            for r in self.repo.conn.execute(
+                f"""
+                SELECT v.id AS variant_id, v.sku, v.option_values, v.ever_available,
+                       p.handle, p.title, p.featured_image, p.source_url, p.vendor,
+                       s.region, s.base_url, l.raw_payload_path
+                FROM variants v
+                JOIN products p ON p.id = v.product_id
+                JOIN sites s ON s.id = v.site_id
+                LEFT JOIN variant_latest l ON l.variant_id = v.id
+                WHERE v.id IN ({ph})
+                """,
+                ids,
+            ).fetchall()
+        }
+        out: list[dict[str, Any]] = []
+        for n in page_narrow:
+            merged = dict(n)
+            merged.update(text_rows.get(n["variant_id"]) or {})
+            out.append(merged)
+        return out
 
-        Single bounded window (rn=2) — not unbounded full-history ROW_NUMBER.
-        If the project has fewer than 2 priced business_dates in-window, skip the
-        window entirely (empty _sku_prev); deltas stay NULL.
+    def _narrow_sku_cte(
+        self,
+        project_id: str,
+        f: QueryFilter,
+        snap: FxSnapshot,
+        *,
+        apply_kpi: bool,
+    ) -> tuple[str, list[Any], str, list[Any]]:
+        """Numeric/ID-only CTE for filter/sort — no title/image blobs in TEMP."""
+        values_sql, fx_args = self._fx_values_sql(snap)
+        thr = int(self.policy.placeholder_usd_threshold)
+        days = f.days or 7
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        base_where = " WHERE l.project_id=? "
+        base_args: list[Any] = [project_id]
+        if f.site_ids:
+            ph = ",".join("?" * len(f.site_ids))
+            base_where += f" AND s.id IN ({ph})"
+            base_args.extend(f.site_ids)
+        if f.brands:
+            ph = ",".join("?" * len(f.brands))
+            base_where += f" AND s.brand IN ({ph})"
+            base_args.extend(f.brands)
+        join_products = ""
+        if f.q:
+            join_products = "JOIN products p ON p.id = v.product_id"
+            base_where += " AND (p.title LIKE ? OR p.handle LIKE ? OR IFNULL(v.sku,'') LIKE ?)"
+            qlike = f"%{f.q}%"
+            base_args.extend([qlike, qlike, qlike])
+        if f.available is True:
+            base_where += " AND l.available=1"
+        elif f.available is False:
+            base_where += " AND l.available=0"
+        if f.ever_available is True:
+            base_where += " AND v.ever_available=1"
+
+        cte_sql = f"""
+            WITH fx(currency, rate_to_base, rate_to_usd) AS (VALUES {values_sql})
+            , narrow AS (
+              SELECT v.id AS variant_id, v.first_seen_at, v.ever_available,
+                     s.id AS site_id, s.brand, s.region, s.base_url,
+                     l.price, l.compare_at_price, l.available, l.currency, l.captured_at,
+                     l.delta_native AS delta_native,
+                     fx.rate_to_base AS rate_to_base,
+                     fx.rate_to_usd AS rate_to_usd,
+                     CASE
+                       WHEN l.price IS NULL OR l.price <= 0 THEN 1
+                       WHEN fx.rate_to_usd IS NOT NULL
+                            AND (l.price * fx.rate_to_usd / 100.0) >= {thr} THEN 1
+                       ELSE 0
+                     END AS is_anomaly,
+                     CASE
+                       WHEN l.price IS NULL OR l.price <= 0 THEN 'zero_or_negative'
+                       WHEN fx.rate_to_usd IS NOT NULL
+                            AND (l.price * fx.rate_to_usd / 100.0) >= {thr} THEN 'placeholder_price'
+                       ELSE ''
+                     END AS anomaly_flag,
+                     CASE
+                       WHEN l.price IS NOT NULL AND fx.rate_to_base IS NOT NULL
+                            AND NOT (l.price IS NULL OR l.price <= 0)
+                            AND NOT (fx.rate_to_usd IS NOT NULL AND (l.price * fx.rate_to_usd / 100.0) >= {thr})
+                       THEN l.price * fx.rate_to_base
+                       ELSE NULL
+                     END AS price_base,
+                     CASE
+                       WHEN NOT (l.price IS NULL OR l.price <= 0)
+                            AND NOT (fx.rate_to_usd IS NOT NULL AND (l.price * fx.rate_to_usd / 100.0) >= {thr})
+                            AND l.compare_at_price IS NOT NULL AND l.compare_at_price > l.price
+                       THEN 1 ELSE 0
+                     END AS is_valid_promo,
+                     CASE
+                       WHEN NOT (l.price IS NULL OR l.price <= 0)
+                            AND NOT (fx.rate_to_usd IS NOT NULL AND (l.price * fx.rate_to_usd / 100.0) >= {thr})
+                            AND l.compare_at_price IS NOT NULL AND l.compare_at_price > l.price AND l.compare_at_price > 0
+                       THEN ROUND((l.compare_at_price - l.price) * 1.0 / l.compare_at_price, 4)
+                       ELSE NULL
+                     END AS discount_rate,
+                     CASE WHEN l.delta_native IS NOT NULL AND l.delta_native < 0 THEN 1 ELSE 0 END AS kpi_down,
+                     CASE WHEN l.delta_native IS NOT NULL AND l.delta_native > 0 THEN 1 ELSE 0 END AS kpi_up,
+                     CASE WHEN IFNULL(l.available, 0) = 0 THEN 1 ELSE 0 END AS kpi_oos,
+                     CASE WHEN v.first_seen_at IS NOT NULL AND v.first_seen_at >= ? THEN 1 ELSE 0 END AS kpi_new,
+                     CASE WHEN fx.rate_to_base IS NULL THEN 1 ELSE 0 END AS fx_missing
+              FROM variant_latest l
+              JOIN variants v ON v.id = l.variant_id
+              {join_products}
+              JOIN sites s ON s.id = v.site_id
+              LEFT JOIN fx ON fx.currency = UPPER(COALESCE(l.currency, 'USD'))
+              {base_where}
+            )
         """
-        conn = self.repo.conn
-        conn.execute("DROP TABLE IF EXISTS _sku_prev")
-        day_n = conn.execute(
-            """
-            SELECT COUNT(DISTINCT business_date) AS n
-            FROM variant_daily
-            WHERE project_id=? AND min_effective_price IS NOT NULL
-              AND business_date >= date('now', '-60 days')
-            """,
-            (project_id,),
-        ).fetchone()["n"]
-        if int(day_n or 0) < 2:
-            conn.execute(
-                "CREATE TEMP TABLE _sku_prev (variant_id TEXT, cur TEXT, prev_price INTEGER)"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS _idx_sku_prev_vk ON _sku_prev(variant_id, cur)"
-            )
-            return
-        conn.execute(
-            """
-            CREATE TEMP TABLE _sku_prev AS
-            SELECT variant_id, cur, prev_price FROM (
-              SELECT variant_id,
-                     IFNULL(currency, 'USD') AS cur,
-                     min_effective_price AS prev_price,
-                     ROW_NUMBER() OVER (
-                       PARTITION BY variant_id, IFNULL(currency, 'USD')
-                       ORDER BY business_date DESC
-                     ) AS rn
-              FROM variant_daily
-              WHERE project_id=? AND min_effective_price IS NOT NULL
-                AND business_date >= date('now', '-60 days')
-            ) WHERE rn = 2
-            """,
-            (project_id,),
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS _idx_sku_prev_vk ON _sku_prev(variant_id, cur)"
-        )
+        cte_args: list[Any] = [*fx_args, cutoff, *base_args]
+        where_sql = ""
+        where_args: list[Any] = []
+        if f.promo is True:
+            where_sql += " AND is_valid_promo=1"
+        elif f.promo is False:
+            where_sql += " AND is_valid_promo=0"
+        if f.price_min_base is not None:
+            where_sql += " AND price_base IS NOT NULL AND price_base >= ?"
+            where_args.append(f.price_min_base)
+        if f.price_max_base is not None:
+            where_sql += " AND price_base IS NOT NULL AND price_base <= ?"
+            where_args.append(f.price_max_base)
+        if apply_kpi and f.kpi:
+            if f.kpi == "down":
+                where_sql += " AND kpi_down=1"
+            elif f.kpi == "up":
+                where_sql += " AND kpi_up=1"
+            elif f.kpi == "promo":
+                where_sql += " AND is_valid_promo=1"
+            elif f.kpi == "oos":
+                where_sql += " AND kpi_oos=1"
+            elif f.kpi == "new":
+                where_sql += " AND kpi_new=1"
+        return cte_sql, cte_args, where_sql, where_args
 
     def sku_detail(self, project_id: str, variant_id: str, flt: QueryFilter) -> dict[str, Any] | None:
         f = flt.normalized()
@@ -325,31 +392,17 @@ class BoardQueryService:
         days = f.days or 7
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        if need_delta:
-            # Prefers temp _sku_prev from _materialize_prev_daily (keyed SEARCH join).
-            prev_cte = ""
-            prev_join = """
-            LEFT JOIN _sku_prev prev
-              ON prev.variant_id = v.id AND prev.cur = IFNULL(l.currency, 'USD')
-            """
-            prev_args: list[Any] = []
-            delta_expr = "CASE WHEN l.price IS NOT NULL AND prev.prev_price IS NOT NULL THEN l.price - prev.prev_price END"
-            # Compare against prev_price directly — avoid re-evaluating delta_expr 3× per row.
-            kpi_down_expr = (
-                "CASE WHEN l.price IS NOT NULL AND prev.prev_price IS NOT NULL "
-                "AND l.price < prev.prev_price THEN 1 ELSE 0 END"
-            )
-            kpi_up_expr = (
-                "CASE WHEN l.price IS NOT NULL AND prev.prev_price IS NOT NULL "
-                "AND l.price > prev.prev_price THEN 1 ELSE 0 END"
-            )
-        else:
-            prev_cte = ""
-            prev_join = ""
-            prev_args = []
-            delta_expr = "NULL"
-            kpi_down_expr = "0"
-            kpi_up_expr = "0"
+        # Write-time delta on variant_latest — no read-time variant_daily window.
+        prev_cte = ""
+        prev_join = ""
+        prev_args: list[Any] = []
+        delta_expr = "l.delta_native"
+        kpi_down_expr = (
+            "CASE WHEN l.delta_native IS NOT NULL AND l.delta_native < 0 THEN 1 ELSE 0 END"
+        )
+        kpi_up_expr = (
+            "CASE WHEN l.delta_native IS NOT NULL AND l.delta_native > 0 THEN 1 ELSE 0 END"
+        )
 
         # Drive from variant_latest so project/captured_at indexes apply.
         base_where = " WHERE l.project_id=? "

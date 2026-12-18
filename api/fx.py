@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from typing import Any
-
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from analytics.cache import invalidate
 from api.deps import get_repo
 from fx.service import FxService
+from storage.repository import Repository
 
 router = APIRouter(tags=["fx"])
 
@@ -18,8 +17,7 @@ class ManualFxIn(BaseModel):
 
 
 @router.get("/api/fx")
-def get_fx(project_id: str | None = None):
-    repo = get_repo()
+def get_fx(project_id: str | None = None, repo: Repository = Depends(get_repo)):
     if project_id:
         if not repo.get_project(project_id):
             raise HTTPException(404, "project not found")
@@ -43,8 +41,7 @@ def get_fx(project_id: str | None = None):
 
 
 @router.post("/api/fx/sync")
-def sync_fx(base: str = "USD"):
-    repo = get_repo()
+def sync_fx(base: str = "USD", repo: Repository = Depends(get_repo)):
     svc = FxService(repo)
     snap = svc.sync_daily(base=base)
     invalidate()
@@ -59,8 +56,7 @@ def sync_fx(base: str = "USD"):
 
 
 @router.put("/api/projects/{project_id}/fx/manual")
-def put_manual_fx(project_id: str, body: ManualFxIn):
-    repo = get_repo()
+def put_manual_fx(project_id: str, body: ManualFxIn, repo: Repository = Depends(get_repo)):
     if not repo.get_project(project_id):
         raise HTTPException(404, "project not found")
     svc = FxService(repo)

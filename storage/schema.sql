@@ -74,10 +74,14 @@ CREATE TABLE IF NOT EXISTS variant_latest (
   currency TEXT NOT NULL,
   captured_at TEXT NOT NULL,
   raw_payload_path TEXT,
-  source_url TEXT
+  source_url TEXT,
+  prev_price INTEGER,
+  prev_business_date TEXT,
+  delta_native INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_latest_project_site ON variant_latest(project_id, site_id);
+-- idx_latest_project_delta created in migrate_schema after ALTER adds delta_native on old DBs
 
 CREATE TABLE IF NOT EXISTS variant_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
