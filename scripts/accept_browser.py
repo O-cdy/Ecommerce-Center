@@ -411,6 +411,42 @@ def main() -> int:
                     errors.append(f"{label} list-view-seg buttons clipped/wrapped: {info}")
                 if not info.get("settingsNeTheme"):
                     errors.append(f"{label} settings SVG equals theme SVG: {info}")
+                # Typography / no vertical clip on titles; numeric cols no horizontal clip
+                typo = page.evaluate(
+                    """() => {
+                      const titles = [...document.querySelectorAll('#sku-table tbody .title-text')];
+                      const titleOk = titles.length === 0 || titles.every((el) => {
+                        const h = el.getBoundingClientRect().height;
+                        return h > 12 && el.scrollHeight <= el.clientHeight + 2;
+                      });
+                      const cells = [...document.querySelectorAll(
+                        '#sku-table tbody td.col-price, #sku-table tbody td.col-discount, #sku-table tbody td.col-avail'
+                      )];
+                      const numOk = cells.every((el) => el.scrollWidth <= el.clientWidth + 1);
+                      const host = document.querySelector('.table-host') || document.querySelector('.sku-table-wrap');
+                      let stickyOk = false;
+                      if (host) {
+                        const beforeTop = host.scrollTop;
+                        host.scrollTop = Math.min(300, host.scrollHeight);
+                        const th = document.querySelector('#sku-table thead th');
+                        const wrap = host.getBoundingClientRect();
+                        const tr = th ? th.getBoundingClientRect() : null;
+                        const bg = th ? getComputedStyle(th).backgroundColor : '';
+                        let alpha = 1;
+                        const m = /rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*([0-9.]+))?\s*\)/.exec(bg || '');
+                        if (m && m[1] != null) alpha = Number(m[1]);
+                        stickyOk = !!(th && tr && alpha >= 0.99 && Math.abs(tr.top - wrap.top) <= 1);
+                        host.scrollTop = beforeTop;
+                      }
+                      return { titleOk, numOk, stickyOk, titleN: titles.length, cellN: cells.length };
+                    }"""
+                )
+                if not typo.get("titleOk"):
+                    errors.append(f"{label} title vertical clip: {typo}")
+                if not typo.get("numOk"):
+                    errors.append(f"{label} price/discount/status horizontal clip: {typo}")
+                if page.viewport_size["width"] >= 1280 and not typo.get("stickyOk"):
+                    errors.append(f"{label} sticky thead bleed/misalign: {typo}")
                 if not info.get("neutralSort"):
                     errors.append(f"{label} unsorted columns missing sortNeutral: {info}")
                 if int(info.get("statusDots") or 0) < 1:
@@ -572,6 +608,22 @@ def main() -> int:
                 "() => document.body.dataset.listView === 'product' || location.search.includes('view_mode=product')"
             )
             page.wait_for_timeout(600)
+            prod_typo = page.evaluate(
+                """() => {
+                  const titles = [...document.querySelectorAll('#sku-table tbody .title-text')];
+                  const titleOk = titles.every((el) => el.getBoundingClientRect().height > 12
+                    && el.scrollHeight <= el.clientHeight + 2);
+                  const cells = [...document.querySelectorAll(
+                    '#sku-table tbody td.col-price, #sku-table tbody td.col-discount, #sku-table tbody td.col-avail'
+                  )];
+                  const numOk = cells.every((el) => el.scrollWidth <= el.clientWidth + 1);
+                  const ellipsis = cells.some((el) => (el.textContent || '').includes('…')
+                    || (el.textContent || '').includes('...'));
+                  return { titleOk, numOk, ellipsis, n: titles.length };
+                }"""
+            )
+            if not prod_typo.get("titleOk") or not prod_typo.get("numOk") or prod_typo.get("ellipsis"):
+                errors.append(f"product-view typography/clip: {prod_typo}")
             shots.append(shot(page, "board-1280-product-view"))
             expand_btn = page.locator("#sku-table tbody tr.product-row button.row-expand").first
             if expand_btn.count():

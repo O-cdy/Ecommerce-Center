@@ -16,7 +16,7 @@ function siteLabel(s) {
 export function nextSortState(col, curSort, curOrder, listView = "sku") {
   if (curSort !== col) return { sort: col, order: "desc" };
   if (curOrder === "desc") return { sort: col, order: "asc" };
-  return { sort: listView === "product" ? "updated_at" : "updated_at", order: "desc" };
+  return { sort: "updated_at", order: "desc" };
 }
 
 function ariaSort(col, sort, order) {
@@ -24,18 +24,71 @@ function ariaSort(col, sort, order) {
   return order === "asc" ? "ascending" : "descending";
 }
 
+/** Amount-only (no currency), keep real decimals, drop trailing .00. */
+function formatAmountOnly(cents) {
+  if (cents == null || cents === "") return "—";
+  const n = Number(cents) / 100;
+  if (!Number.isFinite(n)) return "—";
+  const frac = Math.abs(n % 1) < 1e-9 ? 0 : 2;
+  return new Intl.NumberFormat("zh-CN", {
+    minimumFractionDigits: frac,
+    maximumFractionDigits: 2,
+  }).format(n);
+}
+
+function formatMoneyTrim(cents, currency) {
+  const raw = formatMoney(cents, currency);
+  if (raw === "—") return raw;
+  return raw.replace(/([.,]00)(?=\s*[^\d.,]|$)/, "").replace(/([.,]00)$/, "");
+}
+
+/** Single-currency range: `ZAR 6,999 – 9,999` / equal → unit price. */
+export function formatMoneyRange(min, max, cur) {
+  if (min == null && max == null) return "—";
+  if (min == null) return formatMoneyTrim(max, cur);
+  if (max == null || Number(min) === Number(max)) return formatMoneyTrim(min, cur);
+  return `${formatMoneyTrim(min, cur)} – ${formatAmountOnly(max)}`;
+}
+
+/** `16%` or `13–16%` — never truncate with ellipsis. */
+export function formatDiscountRange(min, max) {
+  if (max == null && min == null) return "—";
+  if (max == null) return formatDiscount(min);
+  if (min == null || Number(min) === Number(max)) return formatDiscount(max);
+  const a = Math.round(Number(min) * 100);
+  const b = Math.round(Number(max) * 100);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return formatDiscount(max);
+  return `${a}–${b}%`;
+}
+
 function titleCell(s) {
   const title = s.product_title || s.title || s.handle || "—";
   const label = s.variant_label || "";
   const flags = s.anomaly_flags || [];
-  const kids = [
+  const main = el("div", { className: "title-main-row" }, [
     el("span", { className: "title-text", text: title, title }),
     flags.length ? el("span", { className: "pill warn", text: "异常" }) : null,
-  ];
+  ]);
+  const kids = [main];
   if (label) {
-    kids.push(el("div", { className: "variant-label muted", text: label, title: label }));
+    kids.push(el("div", { className: "variant-label", text: label, title: label }));
   }
   return el("td", { className: "col-title" }, kids);
+}
+
+function sortHead(label, col, cls, sort, order, listView, onSort) {
+  if (!col) return el("th", { text: label, scope: "col", className: cls });
+  const as = ariaSort(col, sort, order);
+  const btn = el("button", {
+    type: "button",
+    className: "th-sort",
+    "data-sort": col,
+    "aria-sort": as,
+    onClick: () => onSort && onSort(nextSortState(col, sort, order, listView)),
+  });
+  const icon = as === "ascending" ? "sortAsc" : as === "descending" ? "sortDesc" : "sortNeutral";
+  btn.innerHTML = `<span>${label}</span>${iconHtml(icon)}`;
+  return el("th", { scope: "col", "aria-sort": as, className: cls }, [btn]);
 }
 
 export function renderDataTable(
@@ -69,7 +122,7 @@ export function renderDataTable(
   if (listView === "product") {
     const heads = [
       ["产品", null, "col-title"],
-      ["规格数", "variant_count", "col-vc"],
+      ["SKU / 规格", "variant_count", "col-sku"],
       ["品牌", null, "col-brand"],
       ["站点", null, "col-site"],
       ["价格", "price_min", "col-price"],
@@ -80,27 +133,7 @@ export function renderDataTable(
     const thead = el(
       "thead",
       {},
-      [
-        el(
-          "tr",
-          {},
-          heads.map(([label, col, cls]) => {
-            if (!col) return el("th", { text: label, scope: "col", className: cls });
-            const as = ariaSort(col, sort, order);
-            const btn = el("button", {
-              type: "button",
-              className: "th-sort",
-              "data-sort": col,
-              "aria-sort": as,
-              onClick: () => onSort && onSort(nextSortState(col, sort, order, "product")),
-            });
-            const icon =
-              as === "ascending" ? "sortAsc" : as === "descending" ? "sortDesc" : "sortNeutral";
-            btn.innerHTML = `<span>${label}</span>${iconHtml(icon)}`;
-            return el("th", { scope: "col", "aria-sort": as, className: cls }, [btn]);
-          })
-        ),
-      ]
+      [el("tr", {}, heads.map(([label, col, cls]) => sortHead(label, col, cls, sort, order, "product", onSort)))]
     );
     const tbody = el("tbody", {});
     if (!products.length) {
@@ -114,16 +147,14 @@ export function renderDataTable(
           display === "base"
             ? formatMoneyRange(p.price_min_base, p.price_max_base, fxBase)
             : formatMoneyRange(p.price_min, p.price_max, p.currency);
-        const disc =
-          p.discount_max != null
-            ? p.discount_min != null && p.discount_min !== p.discount_max
-              ? `${formatDiscount(p.discount_min)} – ${formatDiscount(p.discount_max)}`
-              : formatDiscount(p.discount_max)
-            : "—";
-        const status = `${p.available_count || 0} 可售 · ${p.oos_count || 0} 缺货`;
-        const titleKids = [];
+        const disc = formatDiscountRange(p.discount_min, p.discount_max);
+        const status = `${p.available_count || 0} 可售 · ${p.oos_count || 0} 缺`;
+        const skuSpec =
+          vc <= 1 ? p.sample_sku || "—" : `${vc} SKUs`;
+
+        const titleMain = [];
         if (canExpand) {
-          titleKids.push(
+          titleMain.push(
             el("button", {
               type: "button",
               className: "row-expand",
@@ -137,9 +168,9 @@ export function renderDataTable(
             })
           );
         } else {
-          titleKids.push(el("span", { className: "row-expand-spacer", text: "" }));
+          titleMain.push(el("span", { className: "row-expand-spacer", text: "" }));
         }
-        titleKids.push(
+        titleMain.push(
           el("span", {
             className: "title-text",
             text: p.product_title || "—",
@@ -147,19 +178,11 @@ export function renderDataTable(
           })
         );
         if (vc > 1) {
-          titleKids.push(el("span", { className: "pill", text: `${vc} 个规格` }));
-        } else if (p.sample_variant_label) {
-          titleKids.push(
-            el("div", {
-              className: "variant-label muted",
-              text: p.sample_variant_label,
-              title: p.sample_variant_label,
-            })
-          );
+          titleMain.push(el("span", { className: "pill spec-pill", text: `${vc} 个规格` }));
         }
-        if (vc === 1 && p.sample_sku) {
-          titleKids.push(el("div", { className: "muted", text: p.sample_sku }));
-        }
+
+        const titleKids = [el("div", { className: "title-main-row" }, titleMain)];
+        // Single-SKU: keep product col clean (SKU lives in col-sku). Multi: optional label omitted on parent.
 
         const openParent = () => {
           if (vc === 1 && p.sample_variant_id) onOpen && onOpen(p.sample_variant_id);
@@ -184,7 +207,10 @@ export function renderDataTable(
             },
             [
               el("td", { className: "col-title product-title-cell" }, titleKids),
-              el("td", { className: "col-vc", text: String(vc) }),
+              el("td", {
+                className: "col-sku",
+                title: skuSpec,
+              }, [el("span", { className: "sku-text", text: skuSpec })]),
               el("td", { className: "col-brand", text: p.brand || "—" }),
               el("td", { className: "col-site", text: p.region || "—" }),
               el("td", { className: "col-price" }, [el("div", { className: "price-main", text: price })]),
@@ -252,27 +278,7 @@ export function renderDataTable(
   const thead = el(
     "thead",
     {},
-    [
-      el(
-        "tr",
-        {},
-        heads.map(([label, col, cls]) => {
-          if (!col) return el("th", { text: label, scope: "col", className: cls });
-          const as = ariaSort(col, sort, order);
-          const btn = el("button", {
-            type: "button",
-            className: "th-sort",
-            "data-sort": col,
-            "aria-sort": as,
-            onClick: () => onSort && onSort(nextSortState(col, sort, order, "sku")),
-          });
-          const icon =
-            as === "ascending" ? "sortAsc" : as === "descending" ? "sortDesc" : "sortNeutral";
-          btn.innerHTML = `<span>${label}</span>${iconHtml(icon)}`;
-          return el("th", { scope: "col", "aria-sort": as, className: cls }, [btn]);
-        })
-      ),
-    ]
+    [el("tr", {}, heads.map(([label, col, cls]) => sortHead(label, col, cls, sort, order, "sku", onSort)))]
   );
 
   const tbody = el("tbody", {});
@@ -286,13 +292,6 @@ export function renderDataTable(
   table.append(thead, tbody);
   wrap.appendChild(table);
   root.appendChild(wrap);
-}
-
-function formatMoneyRange(min, max, cur) {
-  if (min == null && max == null) return "—";
-  if (min == null) return formatMoney(max, cur);
-  if (max == null || min === max) return formatMoney(min, cur);
-  return `${formatMoney(min, cur)} – ${formatMoney(max, cur)}`;
 }
 
 function renderSkuFlatRow(s, display, fxBase, onOpen) {
@@ -345,8 +344,10 @@ function renderSkuFlatRow(s, display, fxBase, onOpen) {
       el("td", { className: "col-brand", text: s.brand || "—" }),
       el("td", { className: "col-site", text: siteLabel(s) }),
       el("td", { className: "col-price" }, [
-        el("div", { className: "price-main", text: formatMoney(price, cur) }),
-        compare != null ? el("div", { className: "price-compare muted", text: formatMoney(compare, cur) }) : null,
+        el("div", { className: "price-main", text: formatMoneyTrim(price, cur) }),
+        compare != null
+          ? el("div", { className: "price-compare", text: formatMoneyTrim(compare, cur) })
+          : null,
       ]),
       el("td", {
         className: "col-delta" + (s.delta_native > 0 ? " up" : s.delta_native < 0 ? " down" : ""),
@@ -367,6 +368,7 @@ function renderSkuChildRow(s, display, fxBase, onOpen) {
   const price = display === "base" ? s.price_base : s.price;
   const cur = display === "base" ? fxBase : s.currency;
   const open = () => onOpen && onOpen(s.variant_id);
+  const label = s.variant_label || s.sku || s.variant_id || "—";
   return el(
     "tr",
     {
@@ -385,15 +387,19 @@ function renderSkuChildRow(s, display, fxBase, onOpen) {
       el("td", { className: "col-title child-title" }, [
         el("span", { className: "tree-guide", "aria-hidden": "true" }),
         el("span", {
-          className: "variant-label",
-          text: s.variant_label || s.sku || s.variant_id,
-          title: s.variant_label || "",
+          className: "variant-label child-variant-label",
+          text: label,
+          title: label,
         }),
       ]),
-      el("td", { className: "col-vc", text: s.sku || "—" }),
+      el("td", { className: "col-sku" }, [
+        el("span", { className: "sku-text", text: s.sku || "—", title: s.sku || "" }),
+      ]),
       el("td", { className: "col-brand", text: s.brand || "—" }),
       el("td", { className: "col-site", text: siteLabel(s) }),
-      el("td", { className: "col-price" }, [el("div", { className: "price-main", text: formatMoney(price, cur) })]),
+      el("td", { className: "col-price" }, [
+        el("div", { className: "price-main", text: formatMoneyTrim(price, cur) }),
+      ]),
       el("td", {
         className: "col-discount",
         text: s.is_valid_promo ? formatDiscount(s.discount_rate) : "—",

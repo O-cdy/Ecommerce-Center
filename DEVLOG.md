@@ -1,5 +1,14 @@
 # 开发变更
 
+## 2026-12-18T18:45:00Z
+
+表格排版根因修：去掉 `tr/td` 固定 `height` 裁切；双行 padding/层级（主名 13.5 / 规格副行 11.5）；聚合列改为 `SKU / 规格`，区间价单币种前缀、状态 `N 可售 · M 缺`；`thead` sticky 用不透明 `--si-thead-bg`。accept 补标题垂直裁切、数值列水平裁切、明暗 sticky 穿透断言。
+
+### 测试清单
+- [x] `pytest` 76 绿
+- [x] `accept_browser.py` ×2 ACCEPT_BROWSER_OK；刷新 `real-1280-*`；正式库 SHA=`52364be6…`
+- [x] 8767 runtime copy + `DISABLE_WORKER` 已重启
+
 ## 2026-12-18T18:10:00Z
 
 `2c005ca` 验收快修：`#list-view-seg` 去掉密度图标 32×32 裁切（`.list-view-seg` + chrome 覆盖）；accept 增加按钮不溢出断言，并重拍 `shell-file-rail` / `shell-8780-rail` 与 `real-1280-*`。8767 改用 runtime copy + `SHOP_INTEL_DISABLE_WORKER=1` 重启，正式库 SHA 零漂移。
