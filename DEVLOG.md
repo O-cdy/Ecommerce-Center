@@ -1,5 +1,19 @@
 # 开发变更
 
+## 2026-12-18T19:30:00Z
+
+产品级 UX/UI 根因重构（基线 `974cead`，ADR `0004-ux-table-drawer-filters`）：
+
+- Phase A：`colgroup`+列宽变量；sticky 限定 `td.col-sku`；子行 `child-title-inner`；抽屉 sticky 头/单滚动/回退栈；梯队两行+过滤；跨站 L1/L2+`price_base`；`anomaly.js`；图表动态 `padL`/异常空态
+- Phase B：`QueryFilter.market`∩regions；市场/国家拆分+更多筛选弹层+chips/命中数；默认在售优先+异常沉底；顶栏「汇率 MM-DD · USD」/账户 toast；390 KPI/筛选收起
+- Phase C：admin 1880/表单卡 640/汇率中文/手工 rates 折叠/站点即时搜索/Jobs `.oh-card`；accept 像素+滚动态+市场筛选+390
+
+### 测试清单
+- [x] `pytest` 79 绿
+- [x] `accept_browser.py` ×2 `ACCEPT_BROWSER_OK`；正式库 SHA=`52364be6…` 不变
+- [x] 8767 runtime copy + `SHOP_INTEL_DISABLE_WORKER=1` 已重启
+- 产品仓 `web/vendor/oh/topbar.js` 相对根仓有意差异（账户 toast / FX title）；本轮未改根仓
+
 ## 2026-12-18T18:55:00Z
 
 补修聚合子行空文案（`Default Title` / 与标题坍缩导致 `variant_label=""` 时回退 `title（sku）` / `默认规格 · sku`）；SKU 列 `clamp(132px,14%,220px)`；站点列 62px；价格/变幅/折扣表头右对齐；accept 增加 thead 不截断与子行非空断言。

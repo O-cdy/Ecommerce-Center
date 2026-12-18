@@ -31,6 +31,7 @@ export function readState(search = location.search) {
     brand: sp.get("brand") || "",
     siteId: sp.get("site_id") || "",
     region: sp.get("region") || "",
+    market: sp.get("market") || "",
     q: sp.get("q") || "",
     promo: sp.get("promo") || "",
     available: sp.get("available") || "",
@@ -61,6 +62,7 @@ export function writeState(st, { replace = true, preserve = [] } = {}) {
     "brand",
     "site_id",
     "region",
+    "market",
     "q",
     "promo",
     "available",
@@ -88,6 +90,7 @@ export function writeState(st, { replace = true, preserve = [] } = {}) {
     brand: st.brand,
     site_id: st.siteId,
     region: st.region,
+    market: st.market,
     q: st.q,
     promo: st.promo,
     available: st.available,
@@ -128,6 +131,7 @@ export function overviewQuery(st) {
   if (st.brand) sp.set("brand", st.brand);
   if (st.siteId) sp.set("site_id", st.siteId);
   if (st.region) sp.set("region", st.region);
+  if (st.market) sp.set("market", st.market);
   if (st.q) sp.set("q", st.q);
   if (st.promo) sp.set("promo", st.promo);
   if (st.available) sp.set("available", st.available);
@@ -156,6 +160,7 @@ export function variantsFilterQuery(st) {
   if (st.brand) sp.set("brand", st.brand);
   if (st.siteId) sp.set("site_id", st.siteId);
   if (st.region) sp.set("region", st.region);
+  if (st.market) sp.set("market", st.market);
   if (st.q) sp.set("q", st.q);
   if (st.promo) sp.set("promo", st.promo);
   if (st.available) sp.set("available", st.available);

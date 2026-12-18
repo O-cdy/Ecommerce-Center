@@ -183,12 +183,31 @@ export async function mountAdmin(root, opts = {}) {
       tb.appendChild(el("tr", {}, [el("td", { colSpan: "4", className: "muted", text: "暂无汇率" })]));
     }
     table.appendChild(tb);
+    const modeLabel = proj.fx_mode === "manual" ? "手工" : "系统";
+    const manualDetails = el("details", { className: "fx-manual-details" }, [
+      el("summary", { text: "手工汇率 JSON（高级）" }),
+      field("rates JSON", el("textarea", { id: "fx-manual", rows: "4", text: '{"EUR":0.92,"JPY":154}' })),
+      el("button", {
+        type: "button",
+        className: "btn wide",
+        text: "写入手工汇率",
+        onClick: async () => {
+          const bodyRates = JSON.parse(document.getElementById("fx-manual").value);
+          await api(`/api/projects/${state.projectId}/fx/manual`, {
+            method: "PUT",
+            body: JSON.stringify({ rates: bodyRates }),
+          });
+          flash("已写入手工汇率", false);
+          render();
+        },
+      }),
+    ]);
     panel.appendChild(
-      el("div", { className: "card" }, [
+      el("div", { className: "card admin-form-card" }, [
         el("strong", { text: "当前汇率标准" }),
         el("div", {
           className: "muted",
-          text: `base=${meta.base || "—"} · source=${meta.source || "—"} · as_of=${meta.as_of || "—"} · fx_mode=${proj.fx_mode}`,
+          text: `基准币 ${meta.base || "—"} · 来源 ${meta.source || "—"} · 生效 ${meta.as_of || "—"} · 模式 ${modeLabel}`,
         }),
         el("div", { className: "row-actions fx-toolbar", style: "margin:8px 0" }, [
           el("button", {
@@ -204,7 +223,7 @@ export async function mountAdmin(root, opts = {}) {
           el("button", {
             type: "button",
             className: "btn wide",
-            text: "切 system",
+            text: "切回系统汇率",
             onClick: async () => {
               await api(`/api/projects/${state.projectId}`, {
                 method: "PATCH",
@@ -214,21 +233,7 @@ export async function mountAdmin(root, opts = {}) {
             },
           }),
         ]),
-        field("手工 rates JSON", el("textarea", { id: "fx-manual", rows: "4", text: '{"EUR":0.92,"JPY":154}' })),
-        el("button", {
-          type: "button",
-          className: "btn wide",
-          text: "写入手工汇率",
-          onClick: async () => {
-            const bodyRates = JSON.parse(document.getElementById("fx-manual").value);
-            await api(`/api/projects/${state.projectId}/fx/manual`, {
-              method: "PUT",
-              body: JSON.stringify({ rates: bodyRates }),
-            });
-            flash("已写入手工汇率", false);
-            render();
-          },
-        }),
+        manualDetails,
         el("div", { className: "table-wrap", style: "margin:8px 0" }, [table]),
       ])
     );
@@ -347,24 +352,26 @@ export async function mountAdmin(root, opts = {}) {
     table.appendChild(tb);
 
     panel.append(
-      schedLine,
-      el("div", { className: "row-actions" }, [
-        el("button", {
-          type: "button",
-          className: "btn primary wide",
-          text: "入队采集",
-          onClick: async () => {
-            if (!state.projectId) return;
-            await api("/api/jobs", {
-              method: "POST",
-              body: JSON.stringify({ project_id: state.projectId, data_type: "price" }),
-            });
-            render();
-          },
-        }),
-      ]),
-      el("div", { className: "table-wrap jobs-table-wrap" }, [table]),
-      cards
+      el("div", { className: "oh-card admin-jobs-card" }, [
+        schedLine,
+        el("div", { className: "row-actions" }, [
+          el("button", {
+            type: "button",
+            className: "btn primary wide",
+            text: "入队采集",
+            onClick: async () => {
+              if (!state.projectId) return;
+              await api("/api/jobs", {
+                method: "POST",
+                body: JSON.stringify({ project_id: state.projectId, data_type: "price" }),
+              });
+              render();
+            },
+          }),
+        ]),
+        el("div", { className: "table-wrap jobs-table-wrap" }, [table]),
+        cards,
+      ])
     );
   }
 

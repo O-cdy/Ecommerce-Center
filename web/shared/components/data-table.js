@@ -1,6 +1,21 @@
 import { clear, el } from "../dom.js";
 import { formatDateTime, formatDiscount, formatDelta, formatDeltaPct, formatMoney } from "../format.js";
+import { anomalyBadgeText } from "../anomaly.js";
 import { iconHtml } from "/web/vendor/oh/icons.js";
+
+function showCopyToast(msg) {
+  let t = document.getElementById("si-toast");
+  if (!t) {
+    t = el("div", { id: "si-toast", className: "si-toast", hidden: true });
+    document.body.appendChild(t);
+  }
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(showCopyToast._timer);
+  showCopyToast._timer = setTimeout(() => {
+    t.hidden = true;
+  }, 1400);
+}
 
 function siteLabel(s) {
   const region = (s.region || "").trim();
@@ -65,9 +80,10 @@ function titleCell(s) {
   const title = s.product_title || s.title || s.handle || "—";
   const label = s.variant_label || "";
   const flags = s.anomaly_flags || [];
+  const badge = anomalyBadgeText(flags);
   const main = el("div", { className: "title-main-row" }, [
     el("span", { className: "title-text", text: title, title }),
-    flags.length ? el("span", { className: "pill warn", text: "异常" }) : null,
+    badge ? el("span", { className: "pill warn", text: badge }) : null,
   ]);
   const kids = [main];
   if (label) {
@@ -130,6 +146,11 @@ export function renderDataTable(
       ["状态", null, "col-avail"],
       ["采集", "updated_at", "col-captured"],
     ];
+    const colgroup = el(
+      "colgroup",
+      {},
+      heads.map(([, , cls]) => el("col", { className: cls }))
+    );
     const thead = el(
       "thead",
       {},
@@ -148,7 +169,18 @@ export function renderDataTable(
             ? formatMoneyRange(p.price_min_base, p.price_max_base, fxBase)
             : formatMoneyRange(p.price_min, p.price_max, p.currency);
         const disc = formatDiscountRange(p.discount_min, p.discount_max);
-        const status = `${p.available_count || 0} 可售 · ${p.oos_count || 0} 缺`;
+        const availN = Number(p.available_count || 0);
+        const oosN = Number(p.oos_count || 0);
+        let status;
+        if (vc <= 1) {
+          status = availN > 0 ? "● 可售" : "● 缺货";
+        } else if (oosN <= 0) {
+          status = `全可售 (${vc})`;
+        } else if (availN <= 0) {
+          status = `全缺货 (${vc})`;
+        } else {
+          status = `${availN}/${vc} 可售`;
+        }
         const skuSpec =
           vc <= 1 ? p.sample_sku || "—" : `${vc} SKUs`;
 
@@ -256,7 +288,7 @@ export function renderDataTable(
         }
       }
     }
-    table.append(thead, tbody);
+    table.append(colgroup, thead, tbody);
     wrap.appendChild(table);
     root.appendChild(wrap);
     return;
@@ -274,6 +306,11 @@ export function renderDataTable(
     ["状态", null, "col-avail"],
     ["采集", "updated_at", "col-captured"],
   ];
+  const colgroup = el(
+    "colgroup",
+    {},
+    heads.map(([, , cls]) => el("col", { className: cls }))
+  );
 
   const thead = el(
     "thead",
@@ -289,7 +326,7 @@ export function renderDataTable(
       tbody.appendChild(renderSkuFlatRow(s, display, fxBase, onOpen));
     }
   }
-  table.append(thead, tbody);
+  table.append(colgroup, thead, tbody);
   wrap.appendChild(table);
   root.appendChild(wrap);
 }
@@ -297,12 +334,15 @@ export function renderDataTable(
 function renderSkuFlatRow(s, display, fxBase, onOpen) {
   const price = display === "base" ? s.price_base : s.price;
   const cur = display === "base" ? fxBase : s.currency;
-  const compare =
+  const compareRaw =
     display === "base"
       ? s.compare_at_price != null && s.price && s.price_base != null
         ? (s.compare_at_price / s.price) * s.price_base
         : null
       : s.compare_at_price;
+  const priceNum = price != null ? Number(price) : null;
+  const compare =
+    compareRaw != null && priceNum != null && Number(compareRaw) > priceNum ? compareRaw : null;
   const flags = s.anomaly_flags || [];
   const pct = formatDeltaPct(s.price, s.prev_price);
   const absTip = formatDelta(s.delta_native, s.currency);
@@ -337,6 +377,7 @@ function renderSkuFlatRow(s, display, fxBase, onOpen) {
               onClick: (e) => {
                 e.stopPropagation();
                 navigator.clipboard?.writeText(s.sku).catch(() => {});
+                showCopyToast("已复制 SKU");
               },
             })
           : null,
@@ -397,12 +438,14 @@ function renderSkuChildRow(s, display, fxBase, onOpen) {
     },
     [
       el("td", { className: "col-title child-title" }, [
-        el("span", { className: "tree-guide", "aria-hidden": "true" }),
-        el("span", {
-          className: "child-label",
-          text: label,
-          title: label,
-        }),
+        el("div", { className: "child-title-inner" }, [
+          el("span", { className: "tree-guide", "aria-hidden": "true" }),
+          el("span", {
+            className: "child-label",
+            text: label,
+            title: label,
+          }),
+        ]),
       ]),
       el("td", { className: "col-sku" }, [
         el("span", { className: "sku-text", text: s.sku || "—", title: s.sku || "" }),

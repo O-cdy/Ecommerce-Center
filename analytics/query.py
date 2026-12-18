@@ -6,7 +6,12 @@ from typing import Any
 
 from analytics.cache import cache_get, cache_set
 from analytics.cross_site import find_cross_site
-from analytics.filters import QueryFilter, region_group_label
+from analytics.filters import (
+    QueryFilter,
+    known_region_codes,
+    region_cn_label,
+    region_group_label,
+)
 from analytics.policy import PricingPolicy
 from analytics.variant_label import build_variant_label
 from fx.convert import rate_to_base
@@ -27,6 +32,7 @@ class BoardQueryService:
         f.kpi = None
         cache_key = (
             f"{project_id}|ov|{f.days}|{','.join(f.brands or [])}|{','.join(f.site_ids or [])}|"
+            f"{f.market or ''}|{int(bool(f.market_other))}|"
             f"{','.join(f.regions or [])}|{f.q}|{f.promo}|{f.available}|{f.ever_available}|"
             f"{f.price_min_base}|{f.price_max_base}"
         )
@@ -103,10 +109,16 @@ class BoardQueryService:
         }
         insight = self._insight(project_id, f, snap)
         regions_facet = self._region_facets(project_id, f, snap)
+        markets_facet = self._market_facets(regions_facet)
         out = {
             "kpi": kpi,
             "insight": insight,
-            "facets": {"brands": brand_counts, "sites": sites_facet, "regions": regions_facet},
+            "facets": {
+                "brands": brand_counts,
+                "sites": sites_facet,
+                "regions": regions_facet,
+                "markets": markets_facet,
+            },
             "fx_meta": self._fx_meta(snap),
             "excluded_anomaly_count": int(agg["excluded"] or 0),
         }
@@ -274,7 +286,11 @@ class BoardQueryService:
             return f"ORDER BY (discount_max IS NULL) ASC, discount_max {direction}, product_id ASC"
         if f.sort == "variant_count":
             return f"ORDER BY variant_count {direction}, product_id ASC"
-        return f"ORDER BY (captured_at IS NULL OR captured_at='') ASC, captured_at {direction}, product_id ASC"
+        # Default: prefer products with any in-stock variant, then latest capture
+        return (
+            f"ORDER BY CASE WHEN available_count > 0 THEN 0 ELSE 1 END, "
+            f"(captured_at IS NULL OR captured_at='') ASC, captured_at {direction}, product_id ASC"
+        )
 
     def _hydrate_product_row(self, agg: dict[str, Any]) -> dict[str, Any]:
         pid = agg.get("product_id")
@@ -370,6 +386,15 @@ class BoardQueryService:
             ph = ",".join("?" * len(f.regions))
             base_where += f" AND UPPER(IFNULL(s.region,'')) IN ({ph})"
             base_args.extend([r.upper() for r in f.regions])
+        elif f.market_other:
+            known = sorted(known_region_codes())
+            if known:
+                ph = ",".join("?" * len(known))
+                base_where += f" AND UPPER(IFNULL(s.region,'')) NOT IN ({ph})"
+                base_args.extend(known)
+        elif f.market:
+            # market set but intersection emptied → match nothing
+            base_where += " AND 1=0"
         join_products = ""
         if f.q:
             join_products = "JOIN products p ON p.id = v.product_id"
@@ -561,10 +586,43 @@ class BoardQueryService:
             ).fetchall()
         ]
         cross = find_cross_site(self.repo, project_id=project_id, variant_id=variant_id)
+        self_base = enriched.get("price_base")
         for c in cross:
             mult = rate_to_base(c.get("currency") or "USD", snap)
             price = c.get("price")
             c["price_base"] = None if price is None or mult is None else float(Decimal(price) * mult)
+            cur_c = c.get("currency") or "USD"
+            usd_mult = self._rate_to_usd(cur_c, snap)
+            flags = self.policy.anomaly_flags(
+                price=c.get("price"),
+                currency=cur_c,
+                rate_to_usd=usd_mult,
+            )
+            c["anomaly_flags"] = flags
+            # Relative delta only for clean L1 rows
+            if (
+                c.get("match_tier") == "l1"
+                and self_base
+                and c.get("price_base")
+                and not flags
+                and not enriched.get("anomaly_flags")
+            ):
+                try:
+                    c["delta_pct_vs_self"] = round(
+                        (float(c["price_base"]) - float(self_base)) / abs(float(self_base)) * 100,
+                        1,
+                    )
+                except Exception:
+                    c["delta_pct_vs_self"] = None
+            else:
+                c["delta_pct_vs_self"] = None
+        cross.sort(
+            key=lambda m: (
+                0 if m.get("match_tier") == "l1" else 1,
+                1 if m.get("price_base") is None or m.get("anomaly_flags") else 0,
+                m.get("price_base") if m.get("price_base") is not None else 1e30,
+            )
+        )
         return {
             "latest": self._sku_payload(enriched),
             "daily": daily,
@@ -633,6 +691,14 @@ class BoardQueryService:
             ph = ",".join("?" * len(f.regions))
             base_where += f" AND UPPER(IFNULL(s.region,'')) IN ({ph})"
             base_args.extend([r.upper() for r in f.regions])
+        elif f.market_other:
+            known = sorted(known_region_codes())
+            if known:
+                ph = ",".join("?" * len(known))
+                base_where += f" AND UPPER(IFNULL(s.region,'')) NOT IN ({ph})"
+                base_args.extend(known)
+        elif f.market:
+            base_where += " AND 1=0"
         if f.q:
             base_where += (
                 " AND (p.title LIKE ? OR p.handle LIKE ? OR IFNULL(v.sku,'') LIKE ?"
@@ -759,9 +825,19 @@ class BoardQueryService:
             return f"ORDER BY CASE WHEN is_anomaly=1 OR discount_rate IS NULL THEN 1 ELSE 0 END, discount_rate {dir_}, variant_id ASC"
         if sort == "first_seen_at":
             dir_ = "DESC" if reverse else "ASC"
-            return f"ORDER BY CASE WHEN first_seen_at IS NULL OR first_seen_at='' THEN 1 ELSE 0 END, first_seen_at {dir_}, variant_id ASC"
+            return (
+                f"ORDER BY CASE WHEN is_anomaly=1 THEN 1 ELSE 0 END, "
+                f"CASE WHEN first_seen_at IS NULL OR first_seen_at='' THEN 1 ELSE 0 END, "
+                f"first_seen_at {dir_}, variant_id ASC"
+            )
+        # Default updated_at: in-stock first → non-anomaly → latest capture
         dir_ = "DESC" if reverse else "ASC"
-        return f"ORDER BY CASE WHEN captured_at IS NULL OR captured_at='' THEN 1 ELSE 0 END, captured_at {dir_}, variant_id ASC"
+        return (
+            f"ORDER BY CASE WHEN IFNULL(available,0)=1 THEN 0 ELSE 1 END, "
+            f"CASE WHEN is_anomaly=1 OR price_base IS NULL THEN 1 ELSE 0 END, "
+            f"CASE WHEN captured_at IS NULL OR captured_at='' THEN 1 ELSE 0 END, "
+            f"captured_at {dir_}, variant_id ASC"
+        )
 
     @staticmethod
     def _row_from_sql(r: dict[str, Any]) -> dict[str, Any]:
@@ -967,9 +1043,11 @@ class BoardQueryService:
         }
 
     def _region_facets(self, project_id: str, f: QueryFilter, snap: FxSnapshot) -> list[dict[str, Any]]:
-        """Region facet counts ignore the selected region so users can switch areas."""
+        """Region facet counts ignore the selected region/market so users can switch areas."""
         f2 = f.normalized()
         f2.regions = []
+        f2.market = None
+        f2.market_other = False
         # Ignore selected sites so choosing a site does not lock the market facet.
         f2.site_ids = []
         cte_sql, cte_args, where_sql, where_args = self._narrow_sku_cte(
@@ -989,9 +1067,23 @@ class BoardQueryService:
             bucket = groups.setdefault(label, {"group": label, "count": 0, "regions": []})
             bucket["count"] += int(r["cnt"] or 0)
             if code:
-                bucket["regions"].append({"value": code, "count": int(r["cnt"] or 0)})
+                bucket["regions"].append(
+                    {
+                        "value": code,
+                        "label": region_cn_label(code),
+                        "count": int(r["cnt"] or 0),
+                    }
+                )
         order = ["北美", "欧洲", "亚太", "拉美与中东非", "其他"]
         return [groups[k] for k in order if k in groups]
+
+    @staticmethod
+    def _market_facets(regions_facet: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {"value": g["group"], "label": g["group"], "count": int(g.get("count") or 0)}
+            for g in regions_facet
+            if g.get("group")
+        ]
 
     def _count_kpi_new(self, project_id: str, cutoff: str) -> int:
         """Scheme C new count over current _ov_enriched filter set (variants aggregate only)."""

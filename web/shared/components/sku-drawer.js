@@ -6,6 +6,7 @@ import {
   formatEventDetail,
   formatMoney,
 } from "../format.js";
+import { anomalyBadgeText } from "../anomaly.js";
 import { renderPriceChart } from "./price-chart.js";
 import { renderVariantLadder } from "./variant-ladder.js";
 
@@ -46,23 +47,114 @@ function optionText(raw) {
   return s;
 }
 
-function groupCrossSite(rows, selfOpts) {
-  const bySite = new Map();
-  for (const c of rows || []) {
-    const sid = c.site_id || "";
-    if (!bySite.has(sid)) bySite.set(sid, []);
-    bySite.get(sid).push(c);
+function showToast(msg) {
+  let t = document.getElementById("si-toast");
+  if (!t) {
+    t = el("div", { id: "si-toast", className: "si-toast", hidden: true });
+    document.body.appendChild(t);
   }
-  const groups = [];
-  for (const [, list] of bySite) {
-    list.sort((a, b) => {
-      const ao = optionText(a.option_values) === selfOpts ? 0 : 1;
-      const bo = optionText(b.option_values) === selfOpts ? 0 : 1;
-      return ao - bo;
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => {
+    t.hidden = true;
+  }, 1400);
+}
+
+function renderCrossSite(host, rows, latest, fxBase, onOpenVariant) {
+  clear(host);
+  host.appendChild(el("strong", { text: "跨站比价" }));
+  const list = rows || [];
+  if (!list.length) {
+    host.appendChild(el("div", { className: "muted", text: "无匹配" }));
+    return;
+  }
+  const l1 = list.filter((r) => r.match_tier === "l1");
+  const l2 = list.filter((r) => r.match_tier !== "l1");
+
+  if (l1.length) {
+    host.appendChild(el("div", { className: "cross-tier-label", text: "L1 跨站同款比价" }));
+    for (const c of l1) {
+      const delta = c.delta_pct_vs_self;
+      const badge =
+        delta == null
+          ? null
+          : el("span", {
+              className: "pill " + (delta < 0 ? "ok" : delta > 0 ? "bad" : ""),
+              text: `${delta > 0 ? "+" : ""}${delta}%`,
+            });
+      const label = [c.brand, c.region || shortDomain(c.base_url), optionText(c.option_values) || c.sku]
+        .filter(Boolean)
+        .join(" · ");
+      host.appendChild(
+        el("button", {
+          type: "button",
+          className: "cross-site-row",
+          onClick: () => c.variant_id && onOpenVariant && onOpenVariant(c.variant_id),
+        }, [
+          el("div", { className: "cross-main" }, [
+            el("div", { text: label }),
+            el("div", { className: "muted", text: c.sku || "" }),
+          ]),
+          el("div", { className: "cross-price" }, [
+            el("div", {
+              className: "price-main",
+              text: c.price_base != null ? formatMoney(c.price_base, fxBase) : "—",
+            }),
+            el("div", {
+              className: "muted",
+              text: c.price != null ? formatMoney(c.price, c.currency) : "",
+            }),
+            badge,
+          ]),
+        ])
+      );
+    }
+  } else {
+    host.appendChild(el("div", { className: "muted", text: "暂无跨站同款（L1）" }));
+  }
+
+  if (l2.length) {
+    const wrap = el("div", { className: "cross-l2" });
+    const toggle = el("button", {
+      type: "button",
+      className: "linkish",
+      text: `同商品页其他站点（规格不同，仅供参考）· ${l2.length}`,
+      onClick: () => {
+        box.hidden = !box.hidden;
+      },
     });
-    groups.push({ primary: list[0], rest: list.slice(1) });
+    const box = el("div", { className: "cross-l2-list", hidden: true });
+    for (const c of l2) {
+      const label = [c.brand, c.region || shortDomain(c.base_url), optionText(c.option_values) || c.sku]
+        .filter(Boolean)
+        .join(" · ");
+      box.appendChild(
+        el("button", {
+          type: "button",
+          className: "cross-site-row",
+          onClick: () => c.variant_id && onOpenVariant && onOpenVariant(c.variant_id),
+        }, [
+          el("div", { className: "cross-main" }, [
+            el("div", { text: label }),
+            el("div", { className: "muted", text: "规格不同 · 不计算价差" }),
+          ]),
+          el("div", { className: "cross-price" }, [
+            el("div", {
+              className: "price-main",
+              text: c.price_base != null ? formatMoney(c.price_base, fxBase) : "—",
+            }),
+            el("div", {
+              className: "muted",
+              text: c.price != null ? formatMoney(c.price, c.currency) : "",
+            }),
+          ]),
+        ])
+      );
+    }
+    wrap.append(toggle, box);
+    host.appendChild(wrap);
   }
-  return groups;
 }
 
 export function renderSkuDrawer(
@@ -74,6 +166,8 @@ export function renderSkuDrawer(
     position = null,
     sourceHint = "",
     projectId = "",
+    canGoBack = false,
+    onBack,
     onClose,
     onWindow,
     onPrev,
@@ -101,12 +195,82 @@ export function renderSkuDrawer(
   if (!open || !detail) return;
   const latest = detail.latest || {};
   const fx = detail.fx_meta || {};
+  const fxBase = fx.base || "USD";
   const idx = position && position.index != null ? position.index : null;
   const total = position && position.total != null ? position.total : null;
   const offPage = idx == null || idx < 0;
   const canPrev = !offPage && position ? Boolean(position.hasPrev) : false;
   const canNext = !offPage && position ? Boolean(position.hasNext) : false;
-  const selfOpts = latest.variant_label || optionText(latest.option_values);
+
+  const closeBtn = el("button", {
+    type: "button",
+    className: "icon-btn drawer-close",
+    id: "drawer-close",
+    text: "×",
+    "aria-label": "关闭",
+    onClick: onClose,
+  });
+
+  const priceNative = formatMoney(latest.price, latest.currency);
+  const priceShow =
+    display === "base" ? formatMoney(latest.price_base, fxBase) : priceNative;
+  const compareOk =
+    latest.compare_at_price != null &&
+    latest.price != null &&
+    Number(latest.compare_at_price) > Number(latest.price);
+
+  const stickyMeta = [
+    latest.available ? "可售" : "缺货",
+    latest.is_valid_promo ? `折扣 ${formatDiscount(latest.discount_rate)}` : "",
+    compareOk ? `划线 ${formatMoney(latest.compare_at_price, latest.currency)}` : "",
+  ].filter(Boolean);
+
+  const productUrl = safeHttpUrl(latest.source_url);
+  const sticky = el("div", { className: "drawer-sticky-head" }, [
+    canGoBack
+      ? el("button", {
+          type: "button",
+          className: "linkish drawer-back",
+          text: "← 返回上一条",
+          onClick: () => onBack && onBack(),
+        })
+      : null,
+    el("div", { className: "drawer-sticky-top" }, [
+      el("div", { className: "drawer-title-block" }, [
+        el("strong", { text: latest.product_title || latest.title || latest.handle || "SKU" }),
+        latest.variant_label
+          ? el("div", { className: "variant-current-chip", text: `当前规格：${latest.variant_label}` })
+          : null,
+      ]),
+      closeBtn,
+    ]),
+    el("div", { className: "drawer-sticky-price" }, [
+      el("div", { className: "price-main", text: `到手 ${priceShow}` }),
+      el("div", { className: "muted", text: stickyMeta.join(" · ") }),
+    ]),
+    el("div", { className: "drawer-sticky-actions" }, [
+      latest.sku
+        ? el("button", {
+            type: "button",
+            className: "btn wide",
+            text: `复制 SKU`,
+            onClick: () => {
+              navigator.clipboard?.writeText(latest.sku).catch(() => {});
+              showToast("已复制 SKU");
+            },
+          })
+        : null,
+      productUrl
+        ? el("a", {
+            className: "btn wide",
+            href: productUrl,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            text: "官网直达",
+          })
+        : null,
+    ]),
+  ]);
 
   const navChildren = [];
   if (offPage) {
@@ -144,27 +308,20 @@ export function renderSkuDrawer(
   }
   const nav = el("div", { className: "drawer-nav" }, navChildren);
 
-  const closeBtn = el("button", {
-    type: "button",
-    className: "icon-btn drawer-close",
-    id: "drawer-close",
-    text: "×",
-    "aria-label": "关闭",
-    onClick: onClose,
-  });
-  const headChildren = [
-    el("div", { className: "drawer-title-block" }, [
-      el("strong", { text: latest.product_title || latest.title || latest.handle || "SKU" }),
-      latest.variant_label
-        ? el("div", {
-            className: "variant-current-chip",
-            text: `当前规格：${latest.variant_label}`,
-          })
-        : null,
-    ]),
-    closeBtn,
-  ];
-  const head = el("div", { className: "drawer-head" }, headChildren);
+  const siteLine = [latest.brand, latest.region, shortDomain(latest.base_url)].filter(Boolean).join(" · ");
+  const badge = anomalyBadgeText(latest.anomaly_flags || []);
+  const bodyBits = [
+    siteLine,
+    latest.sku ? `SKU ${latest.sku}` : "",
+    `日变幅 ${formatDeltaPct(latest.price, latest.prev_price)}`,
+  ].filter(Boolean);
+  const heroBody = el("div", { className: "drawer-hero-body muted" }, [
+    el("div", { text: bodyBits.join(" · ") }),
+    display === "base"
+      ? el("div", { text: `原币 ${latest.currency || "—"} ${priceNative}` })
+      : null,
+    badge ? el("span", { className: "pill warn", text: badge }) : null,
+  ]);
 
   const imgUrl = latest.featured_image || "";
   let thumb;
@@ -184,48 +341,7 @@ export function renderSkuDrawer(
   } else {
     thumb = el("div", { className: "drawer-thumb-ph", text: "无图" });
   }
-
-  const siteLine = [latest.brand, latest.region, shortDomain(latest.base_url)].filter(Boolean).join(" · ");
-  const priceNative = formatMoney(latest.price, latest.currency);
-  const priceShow =
-    display === "base"
-      ? formatMoney(latest.price_base, fx.base || "USD")
-      : priceNative;
-  const metaBits = [
-    siteLine,
-    latest.sku ? `SKU ${latest.sku}` : "",
-    latest.available ? "可售" : "缺货",
-    latest.compare_at_price != null ? `划线 ${formatMoney(latest.compare_at_price, latest.currency)}` : "",
-    latest.is_valid_promo ? `折扣 ${formatDiscount(latest.discount_rate)}` : "",
-    `日变幅 ${formatDeltaPct(latest.price, latest.prev_price)}`,
-  ].filter(Boolean);
-
-  const meta = el("div", { className: "drawer-hero-body muted" }, [
-    el("div", { text: metaBits.join(" · ") }),
-    el("div", { text: `到手 ${priceShow}` }),
-    display === "base"
-      ? el("div", {
-          text: `原币 ${latest.currency || "—"} ${priceNative} · 已折算 ${fx.base || "USD"}`,
-        })
-      : null,
-  ]);
-  if ((latest.anomaly_flags || []).length) {
-    meta.appendChild(el("span", { className: "pill warn", text: latest.anomaly_flags.join(",") }));
-  }
-  const productUrl = safeHttpUrl(latest.source_url);
-  if (productUrl) {
-    meta.appendChild(
-      el("a", {
-        className: "btn wide",
-        href: productUrl,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        text: "打开官网商品页",
-        style: "display:inline-flex;margin-top:8px",
-      })
-    );
-  }
-  const hero = el("div", { className: "drawer-hero" }, [thumb, meta]);
+  const hero = el("div", { className: "drawer-hero" }, [thumb, heroBody]);
 
   const win = el("div", { className: "chrome-seg" }, [
     ...["7", "30", "90", "all"].map((w) =>
@@ -241,68 +357,38 @@ export function renderSkuDrawer(
   const chartHost = el("div", { className: "chart-host" });
   const ladderHost = el("div", { className: "variant-ladder-host", id: "variant-ladder" });
   const cross = el("div", { className: "cross-site" });
-  cross.appendChild(el("strong", { text: "跨站" }));
-  const groups = groupCrossSite(detail.cross_site || [], selfOpts);
-  if (!groups.length) cross.appendChild(el("div", { className: "muted", text: "无匹配" }));
-  else {
-    for (const g of groups) {
-      const c = g.primary;
-      const label = [c.brand, c.region || shortDomain(c.base_url), optionText(c.option_values)]
-        .filter(Boolean)
-        .join(" · ");
-      const block = el("div", { className: "cross-site-group" }, [
-        el("button", {
-          type: "button",
-          className: "linkish",
-          text: `${label} · ${formatMoney(c.price, c.currency)}`,
-          onClick: () => c.variant_id && onOpenVariant && onOpenVariant(c.variant_id),
-        }),
-      ]);
-      if (g.rest.length) {
-        block.appendChild(
-          el("button", {
-            type: "button",
-            className: "linkish cross-site-more muted",
-            text: `同站另有 ${g.rest.length} 个变体`,
-            onClick: (ev) => {
-              ev.stopPropagation();
-              const box = el("div", { className: "cross-site-rest" });
-              for (const r of g.rest) {
-                box.appendChild(
-                  el("button", {
-                    type: "button",
-                    className: "linkish",
-                    style: "display:block",
-                    text: `${optionText(r.option_values) || r.sku || r.variant_id} · ${formatMoney(r.price, r.currency)}`,
-                    onClick: () => r.variant_id && onOpenVariant && onOpenVariant(r.variant_id),
-                  })
-                );
-              }
-              block.appendChild(box);
-            },
-          })
-        );
-      }
-      cross.appendChild(block);
-    }
-  }
+  renderCrossSite(cross, detail.cross_site || [], latest, fxBase, onOpenVariant);
+
   const events = el("div", { className: "drawer-events" });
-  events.appendChild(el("strong", { text: "事件" }));
-  for (const e of (detail.events || []).slice(0, 12)) {
-    const detailTxt = formatEventDetail(e.detail, e.currency || latest.currency);
+  const evs = detail.events || [];
+  if (!evs.length) {
+    events.appendChild(el("div", { className: "muted", text: "暂无事件记录" }));
+  } else {
+    const first = evs.find((e) => e.event_type === "first_seen") || evs[evs.length - 1];
     events.appendChild(
       el("div", {
         className: "muted",
-        text: `${formatDateTime(e.captured_at)} ${e.event_type} ${detailTxt}`,
+        text: `最近动态：${formatDateTime(first.captured_at)} ${first.event_type}（完整事件时间轴下阶段迭代）`,
       })
     );
   }
-  root.append(nav, head, hero, win, chartHost, ladderHost, cross, events);
+
+  const body = el("div", { className: "drawer-body" }, [
+    nav,
+    hero,
+    win,
+    chartHost,
+    ladderHost,
+    cross,
+    events,
+  ]);
+  root.append(sticky, body);
+
   renderPriceChart(chartHost, {
     daily: detail.daily || [],
     display,
     currency: latest.currency || "USD",
-    base: fx.base || "USD",
+    base: fxBase,
     latest,
   });
   if (latest.product_id && projectId) {
@@ -312,7 +398,7 @@ export function renderSkuDrawer(
       currentVariantId: latest.variant_id,
       currentLatest: latest,
       display,
-      fxBase: fx.base || "USD",
+      fxBase,
       pageSize: 15,
       onOpenVariant,
     });

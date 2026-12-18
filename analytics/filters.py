@@ -20,6 +20,104 @@ REGION_GROUPS: dict[str, list[str]] = {
     "拉美与中东非": ["BR", "CL", "AR", "CO", "PE", "AE", "SA", "ZA", "EG", "TR", "IL", "NG"],
 }
 
+ALLOWED_MARKETS = frozenset(list(REGION_GROUPS.keys()) + ["其他"])
+
+# Light CN labels for country facet (fallback to code).
+REGION_CN: dict[str, str] = {
+    "US": "美国",
+    "CA": "加拿大",
+    "MX": "墨西哥",
+    "EU": "欧盟",
+    "GB": "英国",
+    "UK": "英国",
+    "DE": "德国",
+    "FR": "法国",
+    "IT": "意大利",
+    "ES": "西班牙",
+    "NL": "荷兰",
+    "PL": "波兰",
+    "SE": "瑞典",
+    "CH": "瑞士",
+    "IE": "爱尔兰",
+    "JP": "日本",
+    "KR": "韩国",
+    "CN": "中国",
+    "TW": "台湾",
+    "HK": "香港",
+    "SG": "新加坡",
+    "AU": "澳大利亚",
+    "NZ": "新西兰",
+    "IN": "印度",
+    "TH": "泰国",
+    "MY": "马来西亚",
+    "ID": "印尼",
+    "PH": "菲律宾",
+    "VN": "越南",
+    "BR": "巴西",
+    "CL": "智利",
+    "AR": "阿根廷",
+    "CO": "哥伦比亚",
+    "PE": "秘鲁",
+    "AE": "阿联酋",
+    "SA": "沙特",
+    "ZA": "南非",
+    "EG": "埃及",
+    "TR": "土耳其",
+    "IL": "以色列",
+    "NG": "尼日利亚",
+}
+
+
+def region_cn_label(region: str) -> str:
+    code = (region or "").strip().upper()
+    if not code:
+        return "未知"
+    return REGION_CN.get(code, code)
+
+
+def region_group_label(region: str) -> str:
+    r = (region or "").strip().upper()
+    if not r:
+        return "其他"
+    for label, members in REGION_GROUPS.items():
+        if r in {m.upper() for m in members}:
+            return label
+    return "其他"
+
+
+def known_region_codes() -> set[str]:
+    out: set[str] = set()
+    for members in REGION_GROUPS.values():
+        out.update(m.upper() for m in members)
+    return out
+
+
+def resolve_market_regions(
+    market: str | None, regions: list[str] | None
+) -> tuple[list[str], bool]:
+    """Intersect market member codes with explicit regions.
+
+    Returns (regions, market_other).
+    - market_other=True means filter to unmapped / empty region codes.
+    - Only market: expand to member list (or market_other).
+    - Only country (regions): unchanged.
+    - Both: intersection (empty intersection stays empty → no rows).
+    """
+    explicit = [r for r in (regions or []) if r]
+    m = (market or "").strip()
+    if m and m not in ALLOWED_MARKETS:
+        m = ""
+    if not m:
+        return explicit, False
+    if m == "其他":
+        if explicit:
+            return [r for r in explicit if region_group_label(r) == "其他"], False
+        return [], True
+    members = {x.upper() for x in REGION_GROUPS.get(m, [])}
+    if explicit:
+        return [r for r in explicit if r.upper() in members], False
+    return list(REGION_GROUPS.get(m, [])), False
+
 
 @dataclass
 class QueryFilter:
@@ -27,6 +125,8 @@ class QueryFilter:
     brands: list[str] = field(default_factory=list)
     site_ids: list[str] = field(default_factory=list)
     regions: list[str] = field(default_factory=list)
+    market: str | None = None
+    market_other: bool = False
     price_min_base: float | None = None
     price_max_base: float | None = None
     q: str | None = None
@@ -58,11 +158,17 @@ class QueryFilter:
         days = self.days
         if days is not None and days < 0:
             days = None
+        market = (self.market or "").strip() or None
+        if market and market not in ALLOWED_MARKETS:
+            market = None
+        regions, market_other = resolve_market_regions(market, self.regions)
         return QueryFilter(
             days=days,
             brands=[b for b in (self.brands or []) if b],
             site_ids=[s for s in (self.site_ids or []) if s],
-            regions=[r for r in (self.regions or []) if r],
+            regions=regions,
+            market=market,
+            market_other=market_other,
             price_min_base=self.price_min_base,
             price_max_base=self.price_max_base,
             q=(self.q or "").strip() or None,
@@ -79,13 +185,3 @@ class QueryFilter:
             group_by=group_by,
             product_id=(self.product_id or "").strip() or None,
         )
-
-
-def region_group_label(region: str) -> str:
-    r = (region or "").strip().upper()
-    if not r:
-        return "其他"
-    for label, members in REGION_GROUPS.items():
-        if r in {m.upper() for m in members}:
-            return label
-    return "其他"

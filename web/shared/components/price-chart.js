@@ -1,5 +1,6 @@
 import { clear, el } from "../dom.js";
 import { formatMoney } from "../format.js";
+import { anomalyBadgeText, isAnomalyPrice } from "../anomaly.js";
 
 /**
  * Three chart modes:
@@ -20,17 +21,12 @@ export function renderPriceChart(
 ) {
   clear(root);
   const cur = display === "base" ? base : currency;
-  const flags = (latest && latest.anomaly_flags) || [];
   const latestPrice = latest
     ? display === "base"
       ? latest.price_base ?? latest.price_base_raw ?? latest.price
       : latest.price
     : null;
-  const isAnomaly =
-    mode === "anomaly" ||
-    flags.includes("placeholder_price") ||
-    flags.includes("zero_or_negative") ||
-    (latestPrice != null && Number(latestPrice) <= 0);
+  const isAnomaly = mode === "anomaly" || isAnomalyPrice(latest, display);
 
   const points = daily
     .map((d) => ({
@@ -40,11 +36,13 @@ export function renderPriceChart(
     }))
     .filter((p) => p.price != null && Number(p.price) > 0);
 
-  if (isAnomaly && !points.length) {
+  // Anomaly latest: never draw a fake line even if stale daily points exist with huge values
+  if (isAnomaly) {
+    const badge = anomalyBadgeText((latest && latest.anomaly_flags) || []) || "价格异常";
     root.appendChild(
       el("div", {
         className: "chart-anomaly muted",
-        text: "该变体为异常价（占位价 / 0 元），无有效价格趋势",
+        text: `${badge}：无有效价格趋势`,
         id: "chart-anomaly-msg",
       })
     );
@@ -70,13 +68,14 @@ export function renderPriceChart(
 
   const w = 360;
   const h = 140;
-  const padL = 56;
-  const padR = 16;
-  const padY = 24;
-  const xs = points.map((_, i) => padL + (i * (w - padL - padR)) / Math.max(points.length - 1, 1));
   const vals = points.flatMap((p) => [p.price, p.compare].filter((v) => v != null));
   const min = Math.min(...vals);
   const max = Math.max(...vals);
+  const labelMax = Math.max(formatMoney(min, cur).length, formatMoney(max, cur).length);
+  const padL = Math.min(120, Math.max(48, 8 + labelMax * 7));
+  const padR = 16;
+  const padY = 24;
+  const xs = points.map((_, i) => padL + (i * (w - padL - padR)) / Math.max(points.length - 1, 1));
   const span = Math.max(max - min, 1);
   const y = (v) => h - padY - ((v - min) / span) * (h - padY * 2);
   const svgNS = "http://www.w3.org/2000/svg";

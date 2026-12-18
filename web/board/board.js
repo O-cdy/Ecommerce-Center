@@ -63,6 +63,7 @@ export async function mountBoard(root, opts = {}) {
   let pageTotal = 0;
   let drawerOpen = false;
   let drawerSource = "";
+  let drawerStack = [];
   let lastFocus = null;
   let navSeq = 0;
   let destroyed = false;
@@ -254,8 +255,14 @@ export async function mountBoard(root, opts = {}) {
       pageProducts = sk.products || [];
       pageTotal = sk.total || 0;
       const fxBase = (ov.fx_meta && ov.fx_meta.base) || "USD";
-      const fxText = `FX ${ov.fx_meta?.source || ""} · ${ov.fx_meta?.as_of || ""} · ${fxBase}`;
-      if (opts.onFxMeta) opts.onFxMeta(fxText);
+      const asOf = String(ov.fx_meta?.as_of || "");
+      const mmdd = asOf.length >= 10 ? asOf.slice(5, 10) : asOf || "—";
+      const fxText = `汇率 ${mmdd} · ${fxBase}`;
+      if (opts.onFxMeta) {
+        opts.onFxMeta(fxText, {
+          title: `汇率来源 ${ov.fx_meta?.source || "—"} · as_of ${asOf || "—"} · base ${fxBase}`,
+        });
+      }
 
       const kpiActive = state.kpi === "promo" || state.promo === "true" ? "promo" : state.kpi;
       renderKpiStrip(kpiRoot, {
@@ -284,6 +291,7 @@ export async function mountBoard(root, opts = {}) {
         renderFilterBar(filterRoot, {
           state,
           facets: ov.facets,
+          total: pageTotal,
           onChange: (p) => patch(p),
           onListView: (mode) => {
             const nextView = mode === "product" ? "product" : "sku";
@@ -342,9 +350,15 @@ export async function mountBoard(root, opts = {}) {
       position: pos,
       sourceHint: hint,
       projectId: state.projectId,
+      canGoBack: drawerStack.length > 0,
+      onBack: () => {
+        const prev = drawerStack.pop();
+        if (prev) openDrawer(prev, true, "back", { pushStack: false });
+      },
       onClose: () => {
         drawerOpen = false;
         drawerSource = "";
+        drawerStack = [];
         state.variantId = "";
         writeState(state);
         renderSkuDrawer(drawerRoot, { open: false });
@@ -358,7 +372,7 @@ export async function mountBoard(root, opts = {}) {
       },
       onPrev: () => navigateDrawer(-1),
       onNext: () => navigateDrawer(1),
-      onOpenVariant: (id) => openDrawer(id, true, "cross"),
+      onOpenVariant: (id) => openDrawer(id, true, "cross", { pushStack: true }),
       onWindow: async (w) => {
         state._window = w;
         const d = await loadDetail(variantId, w);
@@ -367,8 +381,15 @@ export async function mountBoard(root, opts = {}) {
     });
   }
 
-  async function openDrawer(variantId, setUrl = true, source = "list") {
+  async function openDrawer(variantId, setUrl = true, source = "list", opts = {}) {
     lastFocus = document.activeElement;
+    const pushStack = opts.pushStack === true;
+    if (pushStack && state.variantId && state.variantId !== variantId) {
+      drawerStack.push(state.variantId);
+    }
+    if (source === "list" || source === "url" || source === "fold" || source === "insight") {
+      if (!pushStack) drawerStack = [];
+    }
     drawerSource = source;
     state.variantId = variantId;
     if (setUrl) writeState(state);
@@ -530,7 +551,7 @@ async function bootStandalone() {
     projectId: state.projectId,
     host,
     display: state.display,
-    onFxMeta: (t) => topbar.setFxText(t),
+    onFxMeta: (t, meta) => topbar.setFxText(t, meta),
   });
   document.title = `看板 · ${health.display_name || "shop-intel"}`;
 }

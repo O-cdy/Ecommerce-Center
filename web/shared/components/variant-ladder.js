@@ -31,6 +31,8 @@ export async function renderVariantLadder(
   let offset = 0;
   let total = 0;
   let loaded = [];
+  let filterQ = "";
+  let productTitle = "";
 
   async function loadMore() {
     const q = new URLSearchParams({
@@ -46,32 +48,60 @@ export async function renderVariantLadder(
     const batch = data.variants || [];
     loaded = loaded.concat(batch);
     offset += batch.length;
-    paint(data.product_title || "");
+    productTitle = data.product_title || productTitle;
+    paint();
   }
 
-  function paint(productTitle) {
+  function filtered() {
+    const q = filterQ.trim().toLowerCase();
+    if (!q) return loaded;
+    return loaded.filter((v) => {
+      const hay = `${v.variant_label || ""} ${v.sku || ""} ${v.variant_id || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  function paint() {
     clear(root);
     const head = el("div", { className: "ladder-head" }, [
       el("strong", { text: `同品其他规格（${total}）` }),
       productTitle ? el("span", { className: "muted", text: productTitle }) : null,
     ]);
-    const list = el("div", { className: "ladder-list", role: "list" });
-
-    const ids = new Set(loaded.map((v) => v.variant_id));
-    // Pin "当前规格" while current variant is outside loaded pages (incl. >15).
-    const needPin = Boolean(currentVariantId && currentLatest && !ids.has(currentVariantId));
-
-    if (needPin) {
-      list.appendChild(
-        rowFromLatest(currentLatest, display, fxBase, true, () => onOpenVariant && onOpenVariant(currentVariantId))
+    if (total > 8) {
+      head.appendChild(
+        el("input", {
+          type: "search",
+          className: "ladder-filter",
+          placeholder: "筛选规格 / SKU",
+          value: filterQ,
+          "aria-label": "筛选同品规格",
+          onInput: (e) => {
+            filterQ = e.target.value || "";
+            paint();
+          },
+        })
       );
     }
+    const list = el("div", { className: "ladder-list", role: "list" });
+    const ids = new Set(loaded.map((v) => v.variant_id));
+    const needPin = Boolean(currentVariantId && currentLatest && !ids.has(currentVariantId));
+    const rows = filtered();
 
-    for (const v of loaded) {
+    if (needPin && !filterQ.trim()) {
+      list.appendChild(
+        rowFromLatest(currentLatest, display, fxBase, true, () =>
+          onOpenVariant && onOpenVariant(currentVariantId)
+        )
+      );
+    }
+    for (const v of rows) {
       const isCurrent = v.variant_id === currentVariantId;
       list.appendChild(
         rowFromVariant(v, display, fxBase, isCurrent, () => onOpenVariant && onOpenVariant(v.variant_id))
       );
+    }
+    if (!rows.length) {
+      list.appendChild(el("div", { className: "muted", text: "无匹配规格" }));
     }
 
     root.append(head, list);
@@ -98,12 +128,6 @@ export async function renderVariantLadder(
 function rowFromVariant(v, display, fxBase, isCurrent, onClick) {
   const price = display === "base" ? v.price_base : v.price;
   const cur = display === "base" ? fxBase : v.currency;
-  const compare =
-    display === "base"
-      ? v.compare_at_price != null && v.price && v.price_base != null
-        ? (v.compare_at_price / v.price) * v.price_base
-        : null
-      : v.compare_at_price;
   return el(
     "button",
     {
@@ -113,25 +137,24 @@ function rowFromVariant(v, display, fxBase, isCurrent, onClick) {
       onClick,
     },
     [
-      el("div", { className: "ladder-main" }, [
+      el("div", { className: "ladder-row-top" }, [
         el("div", {
           className: "ladder-label",
           text: v.variant_label || v.sku || v.variant_id,
           title: v.variant_label || "",
         }),
-        el("div", { className: "muted", text: v.sku || "" }),
+        el("div", { className: "ladder-price price-main", text: formatMoney(price, cur) }),
       ]),
-      el("div", { className: "ladder-price" }, [
-        el("div", { className: "price-main", text: formatMoney(price, cur) }),
-        compare != null
-          ? el("div", { className: "price-compare muted", text: formatMoney(compare, cur) })
-          : null,
-        v.is_valid_promo
-          ? el("div", { className: "muted", text: `折扣 ${formatDiscount(v.discount_rate)}` })
-          : null,
+      el("div", { className: "ladder-row-bottom" }, [
+        el("div", { className: "muted ladder-sku", text: v.sku || "" }),
         el("div", {
           className: "muted",
-          text: v.available ? "可售" : "缺货",
+          text: [
+            v.available ? "可售" : "缺货",
+            v.is_valid_promo ? `折扣 ${formatDiscount(v.discount_rate)}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · "),
         }),
       ]),
     ]
@@ -148,7 +171,6 @@ function rowFromLatest(latest, display, fxBase, isCurrent, onClick) {
       sku: latest.sku,
       price: latest.price,
       price_base: latest.price_base,
-      compare_at_price: latest.compare_at_price,
       currency: latest.currency,
       discount_rate: latest.discount_rate,
       is_valid_promo: latest.is_valid_promo,

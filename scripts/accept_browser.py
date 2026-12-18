@@ -447,6 +447,48 @@ def main() -> int:
                     errors.append(f"{label} price/discount/status horizontal clip: {typo}")
                 if page.viewport_size["width"] >= 1280 and not typo.get("stickyOk"):
                     errors.append(f"{label} sticky thead bleed/misalign: {typo}")
+                # Pixel / scroll-state: child labels, SKU sticky, col width budget
+                pixel = page.evaluate(
+                    """() => {
+                      const host = document.querySelector('.table-host') || document.querySelector('.sku-table-wrap');
+                      const table = document.getElementById('sku-table');
+                      const kids = [...document.querySelectorAll('.sku-table .child-label')];
+                      const childOk = kids.every((el) => {
+                        const t = (el.textContent || '').trim();
+                        return t.length > 0 && el.getBoundingClientRect().width >= 60;
+                      });
+                      let stickyAll = true;
+                      let skuSticky = true;
+                      let tops = [];
+                      if (host && table) {
+                        const before = host.scrollTop;
+                        host.scrollTop = Math.min(240, Math.max(0, host.scrollHeight - host.clientHeight));
+                        const ths = [...table.querySelectorAll('thead th')];
+                        tops = ths.map((th) => th.getBoundingClientRect().top);
+                        stickyAll = ths.length > 0 && ths.every((th) => getComputedStyle(th).position === 'sticky')
+                          && tops.every((t) => Math.abs(t - tops[0]) <= 1);
+                        const skuTh = table.querySelector('thead th.col-sku');
+                        skuSticky = !!(skuTh && getComputedStyle(skuTh).position === 'sticky');
+                        host.scrollTop = before;
+                      }
+                      const tableW = table ? table.getBoundingClientRect().width : 0;
+                      const skuCol = table ? table.querySelector('col.col-sku, thead th.col-sku') : null;
+                      const skuW = skuCol ? skuCol.getBoundingClientRect().width : 0;
+                      const skuNarrow = !tableW || skuW <= tableW * 0.22 + 1;
+                      const bodyText = document.body.innerText || '';
+                      const noEnAnomaly = !/placeholder_price|zero_or_negative/i.test(bodyText);
+                      return { childOk, childN: kids.length, stickyAll, skuSticky, skuNarrow, noEnAnomaly, tops };
+                    }"""
+                )
+                if page.viewport_size["width"] >= 1280:
+                    if not pixel.get("stickyAll") or not pixel.get("skuSticky"):
+                        errors.append(f"{label} sticky thead/SKU after scroll: {pixel}")
+                    if not pixel.get("skuNarrow"):
+                        errors.append(f"{label} SKU col >22% table width: {pixel}")
+                if pixel.get("childN", 0) > 0 and not pixel.get("childOk"):
+                    errors.append(f"{label} child-label width/empty: {pixel}")
+                if not pixel.get("noEnAnomaly"):
+                    errors.append(f"{label} English anomaly enum leaked: {pixel}")
                 th_clip = page.evaluate(
                     """() => {
                       const ths = [...document.querySelectorAll('#sku-table thead th')];
@@ -541,9 +583,65 @@ def main() -> int:
                     errors.append(f"chart labels overlap: {drawer_meta}")
                 if not drawer_meta.get("ladder"):
                     errors.append(f"drawer variant ladder missing: {drawer_meta}")
+                ladder_overflow = page.evaluate(
+                    """() => {
+                      const list = document.querySelector('#sku-drawer .ladder-list');
+                      if (!list) return { ok: true, missing: true };
+                      return {
+                        ok: list.scrollWidth <= list.clientWidth + 2,
+                        sw: list.scrollWidth,
+                        cw: list.clientWidth,
+                        sticky: !!document.querySelector('#sku-drawer .drawer-sticky-head'),
+                        body: !!document.querySelector('#sku-drawer .drawer-body'),
+                      };
+                    }"""
+                )
+                if not ladder_overflow.get("ok"):
+                    errors.append(f"drawer ladder horizontal overflow: {ladder_overflow}")
+                if not ladder_overflow.get("missing") and (
+                    not ladder_overflow.get("sticky") or not ladder_overflow.get("body")
+                ):
+                    errors.append(f"drawer sticky/body missing: {ladder_overflow}")
                 shots.append(shot(page, "board-1280-drawer"))
                 shots.append(shot(page, "board-1280-drawer-ladder"))
                 page.locator("#drawer-close").click()
+
+            # Market / country split + chips
+            page.set_viewport_size({"width": 1280, "height": 800})
+            goto(base + f"/?project_id={args.project}")
+            wait_shell_board(args.project)
+            market_sel = page.locator("#filter-market")
+            if market_sel.count():
+                opts = page.evaluate(
+                    """() => [...document.querySelectorAll('#filter-market option')]
+                      .map((o) => o.value).filter(Boolean)"""
+                )
+                if opts:
+                    page.select_option("#filter-market", opts[0])
+                    page.wait_for_timeout(500)
+                    page.wait_for_function(
+                        "() => location.search.includes('market=') || document.querySelector('#filter-chips')"
+                    )
+                    chips_ok = page.evaluate(
+                        """() => {
+                          const chips = document.getElementById('filter-chips');
+                          const hit = document.getElementById('filter-hit');
+                          return {
+                            chipVisible: !!(chips && !chips.hidden),
+                            hit: !!(hit && /匹配/.test(hit.textContent || '')),
+                            market: document.getElementById('filter-market')?.value || '',
+                            countryN: document.querySelectorAll('#filter-region option').length,
+                          };
+                        }"""
+                    )
+                    if not chips_ok.get("market"):
+                        errors.append(f"market select did not stick: {chips_ok}")
+                    if int(chips_ok.get("countryN") or 0) < 1:
+                        errors.append(f"country facet empty after market: {chips_ok}")
+                    clear_btn = page.locator("#filter-clear")
+                    if clear_btn.count():
+                        clear_btn.click()
+                        page.wait_for_timeout(400)
 
             # Region facets after site select (Anker US if present)
             try:
@@ -695,6 +793,14 @@ def main() -> int:
                     kpi && kpi.scrollWidth > kpi.clientWidth + 4
                       ? !(after && after !== 'none' && after !== 'normal')
                       : false;
+                  const avg = [...document.querySelectorAll('.kpi-card')].find((c) =>
+                    /均价|USD|avg/i.test(c.textContent || '')
+                  );
+                  const insight = document.getElementById('insight-trigger');
+                  const dividers = [...document.querySelectorAll('.oh-topbar__divider')].filter((el) => {
+                    const cs = getComputedStyle(el);
+                    return cs.display !== 'none' && cs.visibility !== 'hidden';
+                  });
                   return {
                     layout,
                     cardsDisp: cards ? getComputedStyle(cards).display : null,
@@ -702,6 +808,9 @@ def main() -> int:
                     kpiCutNoHint: kpiCut,
                     scrollWidth: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
                     clientWidth: document.documentElement.clientWidth,
+                    avgVisible: !!(avg && avg.getBoundingClientRect().width > 0),
+                    insightVisible: !!(insight && !insight.hidden && insight.getBoundingClientRect().width > 0),
+                    orphanDivider: dividers.length > 0,
                   };
                 }"""
             )
@@ -715,6 +824,12 @@ def main() -> int:
                 errors.append(f"390 KPI cut without fade hint: {narrow}")
             if narrow.get("scrollWidth") > narrow.get("clientWidth", 0) + 2:
                 errors.append(f"390 horizontal cut: {narrow}")
+            if not narrow.get("avgVisible"):
+                errors.append(f"390 avg price KPI not visible: {narrow}")
+            if not narrow.get("insightVisible"):
+                errors.append(f"390 insight trigger not visible: {narrow}")
+            if narrow.get("orphanDivider"):
+                errors.append(f"390 orphan topbar divider: {narrow}")
             shots.append(shot(page, "board-390-light"))
 
             # Entry connection page: online → replace into live shell

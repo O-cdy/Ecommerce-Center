@@ -118,8 +118,8 @@ async function boot() {
         projectId,
         host: "shell",
         display: displaySeg.querySelector('[aria-pressed="true"]')?.dataset.display || "native",
-        onFxMeta: (text) => {
-          topbarApi && topbarApi.setFxText(text || "FX —");
+        onFxMeta: (text, meta) => {
+          topbarApi && topbarApi.setFxText(text || "汇率 —", meta);
         },
         onProjectChange: (id) => {
           projectId = id;

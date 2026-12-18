@@ -8,6 +8,7 @@ export function renderSitesWorkbench(panel, { projectId, api, flash, onBusy } = 
   const st = {
     sites: [],
     filter: "all", // all|pass|fail|pending|enabled|disabled
+    q: "",
     selected: new Set(),
     discoverOpen: false,
     candidates: [],
@@ -30,13 +31,18 @@ export function renderSitesWorkbench(panel, { projectId, api, flash, onBusy } = 
   }
 
   function filteredSites() {
+    const q = (st.q || "").trim().toLowerCase();
     return st.sites.filter((s) => {
       const ps = s.probe_status || "pending";
-      if (st.filter === "pass") return ps === "pass";
-      if (st.filter === "fail") return ps === "fail";
-      if (st.filter === "pending") return !ps || ps === "pending";
-      if (st.filter === "enabled") return !!s.enabled;
-      if (st.filter === "disabled") return !s.enabled;
+      if (st.filter === "pass" && ps !== "pass") return false;
+      if (st.filter === "fail" && ps !== "fail") return false;
+      if (st.filter === "pending" && ps && ps !== "pending") return false;
+      if (st.filter === "enabled" && !s.enabled) return false;
+      if (st.filter === "disabled" && s.enabled) return false;
+      if (q) {
+        const hay = `${s.brand || ""} ${s.base_url || ""} ${s.region || ""} ${s.id || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
   }
@@ -242,23 +248,38 @@ export function renderSitesWorkbench(panel, { projectId, api, flash, onBusy } = 
       ["enabled", "已启用"],
       ["disabled", "已停用"],
     ];
-    return el(
-      "div",
-      { className: "sites-seg chrome-seg" },
-      segs.map(([v, t]) =>
-        el("button", {
-          type: "button",
-          className: "btn wide",
-          text: `${t} (${counts[v] ?? 0})`,
-          "aria-pressed": String(st.filter === v),
-          onClick: () => {
-            st.filter = v;
-            clearSelection();
-            paint();
-          },
-        })
-      )
-    );
+    const search = el("input", {
+      type: "search",
+      id: "sites-table-search",
+      className: "sites-table-search",
+      placeholder: "搜索品牌 / 域名 / 国家",
+      value: st.q || "",
+      "aria-label": "搜索站点表",
+      onInput: (e) => {
+        st.q = e.target.value || "";
+        paint();
+      },
+    });
+    return el("div", { className: "sites-seg-row" }, [
+      search,
+      el(
+        "div",
+        { className: "sites-seg chrome-seg" },
+        segs.map(([v, t]) =>
+          el("button", {
+            type: "button",
+            className: "btn wide",
+            text: `${t} (${counts[v] ?? 0})`,
+            "aria-pressed": String(st.filter === v),
+            onClick: () => {
+              st.filter = v;
+              clearSelection();
+              paint();
+            },
+          })
+        )
+      ),
+    ]);
   }
 
   function paintTable() {
