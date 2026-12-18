@@ -7,10 +7,11 @@ import { renderSkuCards } from "../shared/components/sku-cards.js";
 import { renderSkuDrawer } from "../shared/components/sku-drawer.js";
 import { renderStateBanner } from "../shared/components/state-banner.js";
 import {
+  mapSortForView,
   overviewQuery,
   readState,
   skusQuery,
-  writeDensity,
+  variantsFilterQuery,
   writeState,
 } from "../shared/url-state.js";
 
@@ -58,19 +59,33 @@ export async function mountBoard(root, opts = {}) {
   let overviewKey = "";
   let detailCache = null;
   let pageSkus = [];
+  let pageProducts = [];
   let pageTotal = 0;
   let drawerOpen = false;
   let drawerSource = "";
   let lastFocus = null;
   let navSeq = 0;
   let destroyed = false;
+  let expandedProducts = {};
+  let productChildren = {};
+  let loadingProductId = "";
 
   function applyLayoutAttr() {
     const host = state.host || "app";
     document.body.dataset.host = ["app", "shell", "export"].includes(host) ? host : "app";
     const layout = window.innerWidth >= DESKTOP_MIN ? "viewport-fit" : "scroll";
     document.body.dataset.layout = layout;
-    document.body.dataset.density = state.density || "compact";
+    document.body.dataset.density = "compact";
+    document.body.dataset.listView = state.listView === "product" ? "product" : "sku";
+  }
+
+  function forceSkuView(partial = {}) {
+    return {
+      ...partial,
+      listView: "sku",
+      sort: mapSortForView(partial.sort || state.sort, "sku"),
+      offset: partial.offset != null ? partial.offset : 0,
+    };
   }
 
   async function loadOverview(force = false) {
@@ -159,19 +174,58 @@ export async function mountBoard(root, opts = {}) {
     await openDrawer(row.variant_id, true);
   }
 
+  async function toggleProduct(productId) {
+    if (expandedProducts[productId]) {
+      delete expandedProducts[productId];
+      paintLists(pageSkus, (overviewCache && overviewCache.fx_meta && overviewCache.fx_meta.base) || "USD");
+      return;
+    }
+    expandedProducts[productId] = true;
+    if (!productChildren[productId]) {
+      loadingProductId = productId;
+      paintLists(pageSkus, (overviewCache && overviewCache.fx_meta && overviewCache.fx_meta.base) || "USD");
+      try {
+        const q = variantsFilterQuery(state);
+        const data = await apiFetch(
+          "expand-variants",
+          `/api/projects/${state.projectId}/products/${productId}/variants?limit=15&offset=0&${q}`
+        );
+        productChildren[productId] = data.variants || [];
+      } catch (e) {
+        console.error(e);
+        productChildren[productId] = [];
+      } finally {
+        loadingProductId = "";
+      }
+    }
+    paintLists(pageSkus, (overviewCache && overviewCache.fx_meta && overviewCache.fx_meta.base) || "USD");
+  }
+
   function paintLists(skus, fxBase) {
+    const listView = state.listView === "product" ? "product" : "sku";
     renderDataTable(document.getElementById("table-root"), {
-      skus,
+      skus: listView === "sku" ? skus : [],
+      products: listView === "product" ? pageProducts : [],
+      listView,
       display: state.display,
       fxBase,
       sort: state.sort,
       order: state.order,
-      density: state.density,
+      density: "compact",
+      expanded: expandedProducts,
+      children: productChildren,
+      loadingProductId,
       onOpen: openDrawer,
       onSort: (next) => patch({ ...next, offset: 0 }),
+      onToggleProduct: (id) => toggleProduct(id),
+      onOpenProduct: (p) => {
+        if (p.sample_variant_id) openDrawer(p.sample_variant_id, true, "fold");
+      },
     });
     renderSkuCards(document.getElementById("sku-cards"), {
-      skus,
+      skus: listView === "sku" ? skus : [],
+      products: listView === "product" ? pageProducts : [],
+      listView,
       display: state.display,
       fxBase,
       onOpen: openDrawer,
@@ -197,6 +251,7 @@ export async function mountBoard(root, opts = {}) {
       const [ov, sk] = await Promise.all([loadOverview(), loadSkus()]);
       if (destroyed) return;
       pageSkus = sk.skus || [];
+      pageProducts = sk.products || [];
       pageTotal = sk.total || 0;
       const fxBase = (ov.fx_meta && ov.fx_meta.base) || "USD";
       const fxText = `FX ${ov.fx_meta?.source || ""} · ${ov.fx_meta?.as_of || ""} · ${fxBase}`;
@@ -211,15 +266,18 @@ export async function mountBoard(root, opts = {}) {
         insight: ov.insight,
         insightOpen: Boolean(state.insightOpen),
         insightTitle: (ov.insight && ov.insight.title) || "当前筛选异动",
-        onInsightToggle: (open) => patch({ insightOpen: open }),
-        onOpenVariant: (id) => openDrawer(id, true, "insight"),
+        onInsightToggle: (open) => patch(forceSkuView({ insightOpen: open })),
+        onOpenVariant: (id) => {
+          patch(forceSkuView({}));
+          openDrawer(id, true, "insight");
+        },
         onSelect: (kpi) => {
-          if (kpi === "promo") patch({ kpi: "promo", promo: "true", offset: 0 });
+          if (kpi === "promo") patch(forceSkuView({ kpi: "promo", promo: "true" }));
           else if (kpi === "") {
-            const clear = { kpi: "", offset: 0 };
+            const clear = forceSkuView({ kpi: "" });
             if (state.promo === "true") clear.promo = "";
             patch(clear);
-          } else patch({ kpi, promo: state.promo === "true" ? "" : state.promo, offset: 0 });
+          } else patch(forceSkuView({ kpi, promo: state.promo === "true" ? "" : state.promo }));
         },
       });
       const paintFilter = () =>
@@ -227,20 +285,29 @@ export async function mountBoard(root, opts = {}) {
           state,
           facets: ov.facets,
           onChange: (p) => patch(p),
-          onDensity: (d) => {
-            state.density = writeDensity(d);
-            document.body.dataset.density = state.density;
-            paintLists(pageSkus, fxBase);
-            paintFilter();
+          onListView: (mode) => {
+            const nextView = mode === "product" ? "product" : "sku";
+            expandedProducts = {};
+            productChildren = {};
+            patch({
+              listView: nextView,
+              sort: mapSortForView(state.sort, nextView),
+              offset: 0,
+            });
           },
         });
       paintFilter();
-      if (!sk.skus.length) {
-        renderStateBanner(banner, { status: "empty", message: "无匹配 SKU" });
+      const empty =
+        state.listView === "product" ? !(pageProducts && pageProducts.length) : !(pageSkus && pageSkus.length);
+      if (empty) {
+        renderStateBanner(banner, {
+          status: "empty",
+          message: state.listView === "product" ? "无匹配产品" : "无匹配 SKU",
+        });
       } else {
         renderStateBanner(banner, { status: "ready" });
       }
-      paintLists(sk.skus, fxBase);
+      paintLists(pageSkus, fxBase);
       renderPagination(pagerRoot, {
         total: sk.total,
         limit: state.limit,
@@ -274,6 +341,7 @@ export async function mountBoard(root, opts = {}) {
       display: state.display,
       position: pos,
       sourceHint: hint,
+      projectId: state.projectId,
       onClose: () => {
         drawerOpen = false;
         drawerSource = "";
@@ -370,7 +438,17 @@ export async function mountBoard(root, opts = {}) {
 }
 
 async function bootStandalone() {
-  const { mountOhTopbar } = await import("/web/vendor/oh/topbar.js");
+  const { applyLocale, mountOhTopbar } = await import("/web/vendor/oh/topbar.js");
+  try {
+    localStorage.removeItem("news-board-ui-lang");
+    applyLocale("zh", { notify: false });
+  } catch {
+    try {
+      localStorage.setItem("platform-locale", "zh");
+    } catch {
+      /* ignore */
+    }
+  }
   const state = readState();
   const host = state.host === "export" ? "export" : "app";
   document.body.dataset.host = host;

@@ -8,6 +8,7 @@ from analytics.cache import cache_get, cache_set
 from analytics.cross_site import find_cross_site
 from analytics.filters import QueryFilter, region_group_label
 from analytics.policy import PricingPolicy
+from analytics.variant_label import build_variant_label
 from fx.convert import rate_to_base
 from fx.service import FxService
 from fx.types import FxSnapshot
@@ -115,6 +116,8 @@ class BoardQueryService:
     def skus(self, project_id: str, flt: QueryFilter) -> dict[str, Any]:
         """Late materialization: narrow filter/sort/page, then hydrate page text fields."""
         f = flt.normalized()
+        if f.group_by == "product":
+            return self.products_grouped(project_id, f)
         snap = self.fx.resolve_for_project(project_id)
         conn = self.repo.conn
         narrow_sql, narrow_args, where_sql, where_args = self._narrow_sku_cte(
@@ -148,8 +151,168 @@ class BoardQueryService:
             "total": total,
             "limit": f.limit,
             "offset": f.offset,
+            "group_by": "none",
             "fx_meta": self._fx_meta(snap),
             "excluded_anomaly_count": excluded,
+        }
+
+    def products_grouped(self, project_id: str, flt: QueryFilter) -> dict[str, Any]:
+        """SQL GROUP BY product_id over the same narrow filter set as /skus."""
+        f = flt.normalized()
+        f.group_by = "product"
+        snap = self.fx.resolve_for_project(project_id)
+        conn = self.repo.conn
+        narrow_sql, narrow_args, where_sql, where_args = self._narrow_sku_cte(
+            project_id, f, snap, apply_kpi=True
+        )
+        conn.execute("DROP TABLE IF EXISTS _sku_narrow")
+        conn.execute(
+            f"CREATE TEMP TABLE _sku_narrow AS {narrow_sql.strip()} "
+            f"SELECT * FROM narrow WHERE 1=1 {where_sql}",
+            [*narrow_args, *where_args],
+        )
+        excluded_row = dict(
+            conn.execute("SELECT SUM(is_anomaly) AS excluded FROM _sku_narrow").fetchone()
+        )
+        excluded = int(excluded_row["excluded"] or 0)
+        conn.execute("DROP TABLE IF EXISTS _sku_products")
+        conn.execute(
+            """
+            CREATE TEMP TABLE _sku_products AS
+            SELECT
+              product_id,
+              COUNT(*) AS variant_count,
+              SUM(CASE WHEN IFNULL(available,0)=1 THEN 1 ELSE 0 END) AS available_count,
+              SUM(CASE WHEN IFNULL(available,0)=0 THEN 1 ELSE 0 END) AS oos_count,
+              SUM(CASE WHEN IFNULL(is_valid_promo,0)=1 THEN 1 ELSE 0 END) AS promo_count,
+              MIN(CASE WHEN price IS NOT NULL AND price > 0 THEN price END) AS price_min,
+              MAX(CASE WHEN price IS NOT NULL AND price > 0 THEN price END) AS price_max,
+              MIN(CASE WHEN price_base IS NOT NULL THEN price_base END) AS price_min_base,
+              MAX(CASE WHEN price_base IS NOT NULL THEN price_base END) AS price_max_base,
+              MIN(CASE WHEN discount_rate IS NOT NULL THEN discount_rate END) AS discount_min,
+              MAX(CASE WHEN discount_rate IS NOT NULL THEN discount_rate END) AS discount_max,
+              MAX(captured_at) AS captured_at,
+              MAX(brand) AS brand,
+              MAX(site_id) AS site_id,
+              MAX(region) AS region,
+              MAX(currency) AS currency
+            FROM _sku_narrow
+            WHERE product_id IS NOT NULL AND product_id != ''
+            GROUP BY product_id
+            """
+        )
+        total = int(conn.execute("SELECT COUNT(*) AS n FROM _sku_products").fetchone()["n"] or 0)
+        order_sql = self._product_order_sql(f)
+        page = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT * FROM _sku_products {order_sql} LIMIT ? OFFSET ?",
+                (f.limit, f.offset),
+            ).fetchall()
+        ]
+        products = [self._hydrate_product_row(r) for r in page]
+        return {
+            "products": products,
+            "skus": [],
+            "total": total,
+            "limit": f.limit,
+            "offset": f.offset,
+            "group_by": "product",
+            "fx_meta": self._fx_meta(snap),
+            "excluded_anomaly_count": excluded,
+        }
+
+    def product_variants(self, project_id: str, product_id: str, flt: QueryFilter) -> dict[str, Any]:
+        """Paginated variants for one product (expand + drawer ladder)."""
+        raw_limit = int(flt.limit or 15)
+        f = flt.normalized()
+        f.group_by = "none"
+        f.product_id = product_id
+        f.limit = max(1, min(50, raw_limit))
+        snap = self.fx.resolve_for_project(project_id)
+        conn = self.repo.conn
+        narrow_sql, narrow_args, where_sql, where_args = self._narrow_sku_cte(
+            project_id, f, snap, apply_kpi=True
+        )
+        conn.execute("DROP TABLE IF EXISTS _sku_narrow")
+        conn.execute(
+            f"CREATE TEMP TABLE _sku_narrow AS {narrow_sql.strip()} "
+            f"SELECT * FROM narrow WHERE 1=1 {where_sql}",
+            [*narrow_args, *where_args],
+        )
+        total = int(conn.execute("SELECT COUNT(*) AS n FROM _sku_narrow").fetchone()["n"] or 0)
+        title_row = conn.execute(
+            "SELECT title FROM products WHERE id=? AND project_id=?",
+            (product_id, project_id),
+        ).fetchone()
+        product_title = (dict(title_row)["title"] if title_row else "") or ""
+        order_sql = self._order_sql(f)
+        page_narrow = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT * FROM _sku_narrow {order_sql} LIMIT ? OFFSET ?",
+                (f.limit, f.offset),
+            ).fetchall()
+        ]
+        page_rows = self._hydrate_sku_page(page_narrow)
+        variants = [self._sku_payload(self._row_from_sql(r)) for r in page_rows]
+        return {
+            "product_id": product_id,
+            "product_title": product_title,
+            "total": total,
+            "limit": f.limit,
+            "offset": f.offset,
+            "variants": variants,
+            "fx_meta": self._fx_meta(snap),
+        }
+
+    def _product_order_sql(self, f: QueryFilter) -> str:
+        direction = "DESC" if f.order == "desc" else "ASC"
+        if f.sort == "price_min":
+            return f"ORDER BY (price_min_base IS NULL) ASC, price_min_base {direction}, product_id ASC"
+        if f.sort == "discount_max":
+            return f"ORDER BY (discount_max IS NULL) ASC, discount_max {direction}, product_id ASC"
+        if f.sort == "variant_count":
+            return f"ORDER BY variant_count {direction}, product_id ASC"
+        return f"ORDER BY (captured_at IS NULL OR captured_at='') ASC, captured_at {direction}, product_id ASC"
+
+    def _hydrate_product_row(self, agg: dict[str, Any]) -> dict[str, Any]:
+        pid = agg.get("product_id")
+        sample = self.repo.conn.execute(
+            """
+            SELECT n.variant_id, n.captured_at, v.sku, v.option_values, p.title
+            FROM _sku_narrow n
+            JOIN variants v ON v.id = n.variant_id
+            JOIN products p ON p.id = v.product_id
+            WHERE n.product_id=?
+            ORDER BY (n.captured_at IS NULL OR n.captured_at='') ASC, n.captured_at DESC, n.variant_id ASC
+            LIMIT 1
+            """,
+            (pid,),
+        ).fetchone()
+        sample_d = dict(sample) if sample else {}
+        title = sample_d.get("title") or ""
+        return {
+            "product_id": pid,
+            "product_title": title,
+            "brand": agg.get("brand"),
+            "site_id": agg.get("site_id"),
+            "region": agg.get("region"),
+            "variant_count": int(agg.get("variant_count") or 0),
+            "price_min": agg.get("price_min"),
+            "price_max": agg.get("price_max"),
+            "price_min_base": agg.get("price_min_base"),
+            "price_max_base": agg.get("price_max_base"),
+            "currency": agg.get("currency"),
+            "discount_min": agg.get("discount_min"),
+            "discount_max": agg.get("discount_max"),
+            "available_count": int(agg.get("available_count") or 0),
+            "oos_count": int(agg.get("oos_count") or 0),
+            "promo_count": int(agg.get("promo_count") or 0),
+            "captured_at": agg.get("captured_at"),
+            "sample_variant_id": sample_d.get("variant_id"),
+            "sample_sku": sample_d.get("sku"),
+            "sample_variant_label": build_variant_label(sample_d.get("option_values"), title),
         }
 
     def _hydrate_sku_page(self, page_narrow: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -161,7 +324,7 @@ class BoardQueryService:
             r["variant_id"]: dict(r)
             for r in self.repo.conn.execute(
                 f"""
-                SELECT v.id AS variant_id, v.sku, v.option_values, v.ever_available,
+                SELECT v.id AS variant_id, v.product_id AS product_id, v.sku, v.option_values, v.ever_available,
                        p.handle, p.title, p.featured_image, p.source_url, p.vendor,
                        s.region, s.base_url, l.raw_payload_path
                 FROM variants v
@@ -210,9 +373,15 @@ class BoardQueryService:
         join_products = ""
         if f.q:
             join_products = "JOIN products p ON p.id = v.product_id"
-            base_where += " AND (p.title LIKE ? OR p.handle LIKE ? OR IFNULL(v.sku,'') LIKE ?)"
+            base_where += (
+                " AND (p.title LIKE ? OR p.handle LIKE ? OR IFNULL(v.sku,'') LIKE ?"
+                " OR IFNULL(v.option_values,'') LIKE ?)"
+            )
             qlike = f"%{f.q}%"
-            base_args.extend([qlike, qlike, qlike])
+            base_args.extend([qlike, qlike, qlike, qlike])
+        if f.product_id:
+            base_where += " AND v.product_id=?"
+            base_args.append(f.product_id)
         if f.available is True:
             base_where += " AND l.available=1"
         elif f.available is False:
@@ -249,7 +418,7 @@ class BoardQueryService:
             WITH fx(currency, rate_to_base, rate_to_usd) AS (VALUES {values_sql})
             {baseline_cte}
             , narrow AS (
-              SELECT v.id AS variant_id, v.first_seen_at, v.ever_available,
+              SELECT v.id AS variant_id, v.product_id AS product_id, v.first_seen_at, v.ever_available,
                      s.id AS site_id, s.brand, s.region, s.base_url,
                      l.price, l.compare_at_price, l.available, l.currency, l.captured_at,
                      l.delta_native AS delta_native,
@@ -333,7 +502,7 @@ class BoardQueryService:
         snap = self.fx.resolve_for_project(project_id)
         base_row = self.repo.conn.execute(
             """
-            SELECT v.id AS variant_id, v.sku, v.first_seen_at, v.ever_available, v.option_values,
+            SELECT v.id AS variant_id, v.product_id AS product_id, v.sku, v.first_seen_at, v.ever_available, v.option_values,
                    p.handle, p.title, p.featured_image, p.source_url, p.vendor,
                    s.id AS site_id, s.brand, s.region, s.base_url, s.currency AS site_currency,
                    l.price, l.compare_at_price, l.available, l.currency, l.captured_at, l.raw_payload_path,
@@ -465,9 +634,12 @@ class BoardQueryService:
             base_where += f" AND UPPER(IFNULL(s.region,'')) IN ({ph})"
             base_args.extend([r.upper() for r in f.regions])
         if f.q:
-            base_where += " AND (p.title LIKE ? OR p.handle LIKE ? OR IFNULL(v.sku,'') LIKE ?)"
+            base_where += (
+                " AND (p.title LIKE ? OR p.handle LIKE ? OR IFNULL(v.sku,'') LIKE ?"
+                " OR IFNULL(v.option_values,'') LIKE ?)"
+            )
             qlike = f"%{f.q}%"
-            base_args.extend([qlike, qlike, qlike])
+            base_args.extend([qlike, qlike, qlike, qlike])
         if f.available is True:
             base_where += " AND l.available=1"
         elif f.available is False:
@@ -762,11 +934,15 @@ class BoardQueryService:
         return present_sorted + missing_sorted
 
     def _sku_payload(self, r: dict[str, Any]) -> dict[str, Any]:
+        title = r.get("title")
         return {
             "variant_id": r.get("variant_id"),
+            "product_id": r.get("product_id"),
             "sku": r.get("sku"),
             "handle": r.get("handle"),
-            "title": r.get("title"),
+            "title": title,
+            "product_title": title,
+            "variant_label": build_variant_label(r.get("option_values"), title),
             "brand": r.get("brand"),
             "site_id": r.get("site_id"),
             "region": r.get("region"),

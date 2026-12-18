@@ -14,7 +14,12 @@ function readTheme() {
 }
 
 function readLocale() {
-  return localStorage.getItem(LOCALE_KEY) || localStorage.getItem(LEGACY_LOCALE) || "zh";
+  // Prefer platform-locale; ignore legacy en leftovers once product forces zh on boot.
+  const cur = localStorage.getItem(LOCALE_KEY);
+  if (cur === "en" || cur === "zh") return cur;
+  const legacy = localStorage.getItem(LEGACY_LOCALE);
+  if (legacy === "en" || legacy === "zh") return legacy;
+  return "zh";
 }
 
 function applyTheme(theme, { notify = true } = {}) {
@@ -97,19 +102,20 @@ export function mountOhTopbar(root, opts = {}) {
     left.appendChild(opts.projectSelect);
   }
   if (mode !== "export" && opts.showViewSeg !== false) {
+    // Product chrome is Chinese-first: always 看板/管理 (ignore locale / stale en cache).
     const seg = el("div", { className: "oh-topbar__seg", id: "oh-view-seg" }, [
       el("button", {
         type: "button",
         "data-view": "board",
         "aria-pressed": String((opts.view || "board") === "board"),
-        text: t("看板", "Board"),
+        text: "看板",
         onClick: () => opts.onViewChange && opts.onViewChange("board"),
       }),
       el("button", {
         type: "button",
         "data-view": "admin",
         "aria-pressed": String(opts.view === "admin"),
-        text: t("管理", "Admin"),
+        text: "管理",
         onClick: () => opts.onViewChange && opts.onViewChange("admin"),
       }),
     ]);

@@ -7,6 +7,7 @@ import {
   formatMoney,
 } from "../format.js";
 import { renderPriceChart } from "./price-chart.js";
+import { renderVariantLadder } from "./variant-ladder.js";
 
 function shortDomain(baseUrl) {
   let s = (baseUrl || "").trim();
@@ -72,6 +73,7 @@ export function renderSkuDrawer(
     display = "native",
     position = null,
     sourceHint = "",
+    projectId = "",
     onClose,
     onWindow,
     onPrev,
@@ -104,7 +106,7 @@ export function renderSkuDrawer(
   const offPage = idx == null || idx < 0;
   const canPrev = !offPage && position ? Boolean(position.hasPrev) : false;
   const canNext = !offPage && position ? Boolean(position.hasNext) : false;
-  const selfOpts = optionText(latest.option_values);
+  const selfOpts = latest.variant_label || optionText(latest.option_values);
 
   const navChildren = [];
   if (offPage) {
@@ -150,10 +152,19 @@ export function renderSkuDrawer(
     "aria-label": "关闭",
     onClick: onClose,
   });
-  const head = el("div", { className: "drawer-head" }, [
-    el("strong", { text: latest.title || latest.handle || "SKU" }),
+  const headChildren = [
+    el("div", { className: "drawer-title-block" }, [
+      el("strong", { text: latest.product_title || latest.title || latest.handle || "SKU" }),
+      latest.variant_label
+        ? el("div", {
+            className: "variant-current-chip",
+            text: `当前规格：${latest.variant_label}`,
+          })
+        : null,
+    ]),
     closeBtn,
-  ]);
+  ];
+  const head = el("div", { className: "drawer-head" }, headChildren);
 
   const imgUrl = latest.featured_image || "";
   let thumb;
@@ -228,6 +239,7 @@ export function renderSkuDrawer(
     ),
   ]);
   const chartHost = el("div", { className: "chart-host" });
+  const ladderHost = el("div", { className: "variant-ladder-host", id: "variant-ladder" });
   const cross = el("div", { className: "cross-site" });
   cross.appendChild(el("strong", { text: "跨站" }));
   const groups = groupCrossSite(detail.cross_site || [], selfOpts);
@@ -285,7 +297,7 @@ export function renderSkuDrawer(
       })
     );
   }
-  root.append(nav, head, hero, win, chartHost, cross, events);
+  root.append(nav, head, hero, win, chartHost, ladderHost, cross, events);
   renderPriceChart(chartHost, {
     daily: detail.daily || [],
     display,
@@ -293,5 +305,19 @@ export function renderSkuDrawer(
     base: fx.base || "USD",
     latest,
   });
+  if (latest.product_id && projectId) {
+    renderVariantLadder(ladderHost, {
+      projectId,
+      productId: latest.product_id,
+      currentVariantId: latest.variant_id,
+      currentLatest: latest,
+      display,
+      fxBase: fx.base || "USD",
+      pageSize: 15,
+      onOpenVariant,
+    });
+  } else {
+    ladderHost.hidden = true;
+  }
   queueMicrotask(() => closeBtn.focus());
 }

@@ -2,9 +2,22 @@
  * Same-page shell: oh-topbar + Board/Admin (no iframe).
  */
 import { apiFetch } from "/web/shared/api.js";
-import { mountOhTopbar } from "/web/vendor/oh/topbar.js";
+import { applyLocale, mountOhTopbar } from "/web/vendor/oh/topbar.js";
 import { mountBoard } from "/web/board/board.js";
 import { mountAdmin } from "/web/admin/admin.js";
+
+// Product UI copy is Chinese-first. Clear stale en + legacy keys so view seg is 看板/管理
+// even on first open or after old cached platform-locale / news-board-ui-lang=en.
+try {
+  localStorage.removeItem("news-board-ui-lang");
+  applyLocale("zh", { notify: false });
+} catch {
+  try {
+    localStorage.setItem("platform-locale", "zh");
+  } catch {
+    /* ignore */
+  }
+}
 
 const DESKTOP_MIN = 1024;
 

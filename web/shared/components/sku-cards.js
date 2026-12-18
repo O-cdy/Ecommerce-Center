@@ -1,9 +1,57 @@
 import { clear, el } from "../dom.js";
 import { formatDeltaPct, formatDiscount, formatMoney } from "../format.js";
 
-export function renderSkuCards(root, { skus = [], display = "native", fxBase = "USD", onOpen } = {}) {
+export function renderSkuCards(
+  root,
+  { skus = [], products = [], listView = "sku", display = "native", fxBase = "USD", onOpen } = {}
+) {
   clear(root);
   root.className = "sku-cards";
+
+  if (listView === "product") {
+    if (!products.length) {
+      root.appendChild(el("div", { className: "muted", text: "无数据" }));
+      return;
+    }
+    for (const p of products) {
+      const price =
+        display === "base"
+          ? rangeMoney(p.price_min_base, p.price_max_base, fxBase)
+          : rangeMoney(p.price_min, p.price_max, p.currency);
+      const sub = [
+        p.region || "",
+        p.brand || "",
+        `${p.variant_count || 0} 规格`,
+        `${p.available_count || 0} 可售`,
+        p.sample_sku || "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const openId = p.sample_variant_id;
+      root.appendChild(
+        el(
+          "button",
+          {
+            type: "button",
+            className: "sku-card",
+            onClick: () => openId && onOpen && onOpen(openId),
+          },
+          [
+            el("div", { className: "row" }, [
+              el("div", { className: "title", text: p.product_title || "—" }),
+              el("div", { className: "price", text: price }),
+            ]),
+            p.sample_variant_label
+              ? el("div", { className: "muted", text: p.sample_variant_label })
+              : null,
+            el("div", { className: "muted", text: sub }),
+          ]
+        )
+      );
+    }
+    return;
+  }
+
   if (!skus.length) {
     root.appendChild(el("div", { className: "muted", text: "无数据" }));
     return;
@@ -17,17 +65,26 @@ export function renderSkuCards(root, { skus = [], display = "native", fxBase = "
     const sub = [site, s.sku || "", s.available ? "可售" : "缺货", disc ? `折扣 ${disc}` : "", pct !== "—" ? `变幅 ${pct}` : ""]
       .filter(Boolean)
       .join(" · ");
-    const card = el(
-      "button",
-      { type: "button", className: "sku-card", onClick: () => onOpen && onOpen(s.variant_id) },
-      [
-        el("div", { className: "row" }, [
-          el("div", { className: "title", text: s.title || s.handle || "—" }),
-          el("div", { className: "price", text: formatMoney(price, cur) }),
-        ]),
-        el("div", { className: "muted", text: sub }),
-      ]
+    root.appendChild(
+      el(
+        "button",
+        { type: "button", className: "sku-card", onClick: () => onOpen && onOpen(s.variant_id) },
+        [
+          el("div", { className: "row" }, [
+            el("div", { className: "title", text: s.title || s.handle || "—" }),
+            el("div", { className: "price", text: formatMoney(price, cur) }),
+          ]),
+          s.variant_label ? el("div", { className: "muted", text: s.variant_label }) : null,
+          el("div", { className: "muted", text: sub }),
+        ]
+      )
     );
-    root.appendChild(card);
   }
+}
+
+function rangeMoney(min, max, cur) {
+  if (min == null && max == null) return "—";
+  if (min == null) return formatMoney(max, cur);
+  if (max == null || min === max) return formatMoney(min, cur);
+  return `${formatMoney(min, cur)} – ${formatMoney(max, cur)}`;
 }

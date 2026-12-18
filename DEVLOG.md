@@ -1,5 +1,21 @@
 # 开发变更
 
+## 2026-12-18T17:55:00Z
+
+变体双行 + 按产品聚合 + 六项边界落地（产品仓 ADR `0003`；无根仓提交）。
+
+- `variant_label` 权威模块；`/skus`、detail、variants 下发；搜索含 `option_values`
+- `group_by=product` + `/products/{id}/variants`（展开透传筛选；抽屉梯队不传；>15 置顶当前规格）
+- 表双行 / `variant-ladder` / `view_mode` 切换与 sort 映射；390 卡片兼容 `products[]`
+- 顶栏视图段固定「看板 / 管理」；启动清 stale `platform-locale` / legacy en
+- `SHOP_INTEL_DISABLE_WORKER`；accept 正式库 SHA=`52364be6…` 硬失败；实数截图走 runtime copy
+- 本轮不动 `cache.py`、不改底座
+
+### 测试清单
+- [x] `pytest` 76 绿（含 `test_variant_label` / `test_product_group`）
+- [x] `accept_browser.py` ×2 ACCEPT_BROWSER_OK；正式库 SHA=`52364be6…` 不变
+- [x] 截图：`board-1280-dual-line`、`*-drawer-ladder`、`*-product-view`、`real-1280-*`、390/2560
+
 ## 2026-12-18T09:10:00Z
 
 方案 B 根因返工：双层 `.oh-card` 画布（KPI+异动同行 / 筛选+表+分页）；双图标密度胶囊；表 `table-layout:fixed` + 产品列吸余宽；抽屉 `top:48`；曲线 gutter 标签；欧洲含 IE；`_region_facets` 清空 `site_ids`；`index.html`/`entry.template.html` 同 iframe 探活直连 8767；vendor 对齐根仓 `0fd6c41`；accept 覆盖 1280/2560/390 + entry 在线/降级。

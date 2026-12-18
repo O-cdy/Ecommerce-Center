@@ -1,15 +1,21 @@
 import { clear, el } from "../dom.js";
-import { iconHtml } from "/web/vendor/oh/icons.js";
+import { iconHtml } from "/web/vendor/oh/icons.js"; // search icon in filter-search
 
-const SORT_OPTS = [
+const SKU_SORT_OPTS = [
   ["updated_at", "更新时间"],
   ["price", "价格"],
   ["delta", "日变幅"],
   ["discount", "折扣"],
   ["first_seen_at", "首次入库"],
 ];
+const PRODUCT_SORT_OPTS = [
+  ["updated_at", "更新时间"],
+  ["price_min", "价格"],
+  ["discount_max", "折扣"],
+  ["variant_count", "规格数"],
+];
 
-export function renderFilterBar(root, { state, facets = {}, onChange, onDensity } = {}) {
+export function renderFilterBar(root, { state, facets = {}, onChange, onListView } = {}) {
   clear(root);
   const bar = el("div", { className: "filter-bar", id: "filter-bar-row" });
 
@@ -19,8 +25,8 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
     type: "search",
     id: "filter-q",
     value: state.q || "",
-    placeholder: "搜索标题 / SKU",
-    "aria-label": "搜索标题或 SKU",
+    placeholder: "搜索标题 / 变体规格 / SKU",
+    "aria-label": "搜索标题、变体规格或 SKU",
     onChange: (e) => onChange({ q: e.target.value, offset: 0 }),
   });
   qWrap.appendChild(q);
@@ -151,33 +157,34 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
     )
   );
 
-  const density = state.density === "comfortable" ? "comfortable" : "compact";
-  const dens = el("div", {
-    className: "oh-density-seg",
-    id: "density-seg",
+  const listView = state.listView === "product" ? "product" : "sku";
+  const viewSeg = el("div", {
+    className: "oh-density-seg oh-seg",
+    id: "list-view-seg",
     role: "group",
-    "aria-label": "行密度",
+    "aria-label": "列表视图",
   });
-  const comfortBtn = el("button", {
+  const skuBtn = el("button", {
     type: "button",
-    "data-density": "comfortable",
-    title: "舒适",
-    "aria-label": "舒适行高",
-    "aria-pressed": density === "comfortable",
-    onClick: () => onDensity && onDensity("comfortable"),
+    "data-view-mode": "sku",
+    title: "SKU 视图",
+    "aria-label": "SKU 视图",
+    "aria-pressed": listView === "sku",
+    text: "SKU 视图",
+    onClick: () => onListView && onListView("sku"),
   });
-  comfortBtn.innerHTML = iconHtml("densityComfort");
-  const compactBtn = el("button", {
+  const prodBtn = el("button", {
     type: "button",
-    "data-density": "compact",
-    title: "紧凑",
-    "aria-label": "紧凑行高",
-    "aria-pressed": density === "compact",
-    onClick: () => onDensity && onDensity("compact"),
+    "data-view-mode": "product",
+    title: "按产品聚合",
+    "aria-label": "按产品聚合",
+    "aria-pressed": listView === "product",
+    text: "按产品聚合",
+    onClick: () => onListView && onListView("product"),
   });
-  compactBtn.innerHTML = iconHtml("densityCompact");
-  dens.append(comfortBtn, compactBtn);
+  viewSeg.append(skuBtn, prodBtn);
 
+  const sortOpts = listView === "product" ? PRODUCT_SORT_OPTS : SKU_SORT_OPTS;
   const sort = el(
     "select",
     {
@@ -186,7 +193,7 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
       "aria-label": "排序字段",
       onChange: (e) => onChange({ sort: e.target.value, offset: 0 }),
     },
-    SORT_OPTS.map(([v, t]) => el("option", { value: v, selected: state.sort === v, text: t }))
+    sortOpts.map(([v, t]) => el("option", { value: v, selected: state.sort === v, text: t }))
   );
   const order = el(
     "select",
@@ -211,7 +218,7 @@ export function renderFilterBar(root, { state, facets = {}, onChange, onDensity 
     days,
     el("span", { className: "card-sort-field" }, [sort]),
     el("span", { className: "card-sort-field" }, [order]),
-    dens
+    viewSeg
   );
   root.appendChild(bar);
 

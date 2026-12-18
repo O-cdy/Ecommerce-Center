@@ -35,6 +35,7 @@ def _base_filter(
     offset: int = 0,
     display: str = "native",
     window: str = "30",
+    group_by: str = "none",
 ) -> QueryFilter:
     brands = [b.strip() for b in (brand or "").split(",") if b.strip()]
     sites = [s.strip() for s in (site_id or "").split(",") if s.strip()]
@@ -57,6 +58,7 @@ def _base_filter(
         offset=offset,
         display_mode=display,
         window=window,
+        group_by=group_by or "none",
     )
 
 
@@ -111,6 +113,7 @@ def list_skus(
     limit: int = 50,
     offset: int = 0,
     display: str = "native",
+    group_by: str = "none",
     repo: Repository = Depends(get_repo),
 ):
     if not repo.get_project(project_id):
@@ -136,8 +139,57 @@ def list_skus(
         limit=limit,
         offset=offset,
         display=display,
+        group_by=group_by,
     )
     return BoardQueryService(repo).skus(project_id, flt)
+
+
+@router.get("/products/{product_id}/variants")
+def list_product_variants(
+    project_id: str,
+    product_id: str,
+    days: int | None = 7,
+    brand: str | None = None,
+    site_id: str | None = None,
+    region: str | None = None,
+    q: str | None = None,
+    promo: str | None = None,
+    available: str | None = None,
+    kpi: str | None = None,
+    sort: str = "updated_at",
+    order: str = "desc",
+    limit: int = 15,
+    offset: int = 0,
+    display: str = "native",
+    repo: Repository = Depends(get_repo),
+):
+    """Shared by product-group expand (pass board filters) and drawer ladder (omit filters)."""
+    if not repo.get_project(project_id):
+        raise HTTPException(404, "project not found")
+    if offset < 0:
+        offset = 0
+    lim = max(1, min(50, int(limit or 15)))
+    flt = _base_filter(
+        days=days,
+        brand=brand,
+        site_id=site_id,
+        region=region,
+        q=q,
+        promo=promo,
+        available=available,
+        ever_available=None,
+        price_min=None,
+        price_max=None,
+        kpi=kpi,
+        sort=sort,
+        order=order,
+        limit=50,
+        offset=offset,
+        display=display,
+        group_by="none",
+    )
+    flt.limit = lim
+    return BoardQueryService(repo).product_variants(project_id, product_id, flt)
 
 
 @router.get("/skus/{variant_id}")

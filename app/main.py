@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -26,17 +27,24 @@ def _load_display_name() -> str:
         return "shop-intel"
 
 
+def _worker_disabled() -> bool:
+    v = (os.environ.get("SHOP_INTEL_DISABLE_WORKER") or "").strip().lower()
+    return v in ("1", "true", "yes", "on")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_data_dirs()
     conn = connect(get_db_path())
     init_db(conn)
     conn.close()
-    worker.start()
-    scheduler.start()
+    if not _worker_disabled():
+        worker.start()
+        scheduler.start()
     yield
-    worker.stop()
-    scheduler.stop()
+    if not _worker_disabled():
+        worker.stop()
+        scheduler.stop()
 
 
 app = FastAPI(title="shop-intel", lifespan=lifespan)

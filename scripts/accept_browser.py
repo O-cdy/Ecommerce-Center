@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,7 +22,7 @@ OH_ROOT = ROOT.parents[1]
 sys.path.insert(0, str(ROOT))
 
 PROD_DB = ROOT / "data" / "shop_intel.sqlite3"
-EXPECTED_PROD_SHA = "df014c025470e1ea25dc335e14d7532a9026c6c704846bdd98bb17ea5c7d0aad"
+EXPECTED_PROD_SHA = "52364be609899764706528843ce804b1dc250460d29d1f7fc0d0089aeb6b9905"
 ARTIFACTS = ROOT / "data" / "accept-artifacts"
 DT_RE = re.compile(r"^\d{2}-\d{2} \d{2}:\d{2}$")
 
@@ -302,8 +303,8 @@ def main() -> int:
                       const filter = document.getElementById('filter-bar');
                       const table = document.getElementById('table-root');
                       const pager = document.getElementById('pager');
-                      const dens = document.getElementById('density-seg');
-                      const densBtns = dens ? dens.querySelectorAll('button[data-density]') : [];
+                      const dens = document.getElementById('list-view-seg');
+                      const densBtns = dens ? dens.querySelectorAll('button[data-view-mode]') : [];
                       const settingsSvg = document.querySelector('#oh-settings svg')?.innerHTML || '';
                       const themeSvg = document.querySelector('#oh-theme svg')?.innerHTML || '';
                       const neutral = [...document.querySelectorAll('button.th-sort[aria-sort="none"] svg')];
@@ -440,7 +441,7 @@ def main() -> int:
             assert_board_layout("2560-dark", "dark")
             shots.append(shot(page, "board-2560-dark"))
 
-            # Drawer top >= 48 + chart labels
+            # Drawer top >= 48 + chart labels + variant ladder
             page.set_viewport_size({"width": 1280, "height": 800})
             goto(base + f"/?project_id={args.project}")
             wait_shell_board(args.project)
@@ -464,14 +465,24 @@ def main() -> int:
                           if (hit) overlap = true;
                         }
                       }
-                      return { top: r.top, overlap, labelN: labels.length, axisN: axis.length };
+                      const ladder = document.querySelector('#sku-drawer .variant-ladder, #variant-ladder');
+                      return {
+                        top: r.top,
+                        overlap,
+                        labelN: labels.length,
+                        axisN: axis.length,
+                        ladder: !!(ladder && !ladder.hidden),
+                      };
                     }"""
                 )
                 if float(drawer_meta.get("top") or 0) < 47:
                     errors.append(f"drawer top < 48: {drawer_meta}")
                 if drawer_meta.get("overlap"):
                     errors.append(f"chart labels overlap: {drawer_meta}")
+                if not drawer_meta.get("ladder"):
+                    errors.append(f"drawer variant ladder missing: {drawer_meta}")
                 shots.append(shot(page, "board-1280-drawer"))
+                shots.append(shot(page, "board-1280-drawer-ladder"))
                 page.locator("#drawer-close").click()
 
             # Region facets after site select (Anker US if present)
@@ -510,11 +521,55 @@ def main() -> int:
             except Exception as e:
                 errors.append(f"regions facet after site select failed: {e}")
 
-            # Density toggle works
-            expect(page.locator("#density-seg button[data-density='comfortable']")).to_be_visible()
-            page.locator("#density-seg button[data-density='comfortable']").click()
+            # Topbar Chinese: 看板/管理 (not Board/Admin), even with stale en locale
+            page.evaluate(
+                """() => {
+                  localStorage.setItem('platform-locale', 'en');
+                  localStorage.setItem('news-board-ui-lang', 'en');
+                }"""
+            )
+            goto(base + f"/?project_id={args.project}")
+            wait_shell_board(args.project)
+            view_labels = page.evaluate(
+                """() => {
+                  const btns = [...document.querySelectorAll('#oh-view-seg button[data-view]')];
+                  return btns.map((b) => (b.textContent || '').trim());
+                }"""
+            )
+            if view_labels != ["看板", "管理"]:
+                errors.append(f"topbar view seg not Chinese: {view_labels}")
+
+            # Dual-line variant_label on SKU rows
+            dual = page.evaluate(
+                """() => {
+                  const rows = [...document.querySelectorAll('#sku-table tbody tr.sku-row')];
+                  const withLabel = rows.filter((r) => r.querySelector('.variant-label'));
+                  return { rows: rows.length, withLabel: withLabel.length };
+                }"""
+            )
+            if int(dual.get("rows") or 0) > 0 and int(dual.get("withLabel") or 0) < 1:
+                errors.append(f"SKU dual-line variant_label missing: {dual}")
+            shots.append(shot(page, "board-1280-dual-line"))
+
+            # List view toggle + product fold
+            expect(page.locator("#list-view-seg button[data-view-mode='product']")).to_be_visible()
+            page.locator("#list-view-seg button[data-view-mode='product']").click()
             page.wait_for_function(
-                "() => document.body.dataset.density === 'comfortable' || document.querySelector('.sku-table-wrap')?.dataset.density === 'comfortable'"
+                "() => document.body.dataset.listView === 'product' || location.search.includes('view_mode=product')"
+            )
+            page.wait_for_timeout(600)
+            shots.append(shot(page, "board-1280-product-view"))
+            expand_btn = page.locator("#sku-table tbody tr.product-row button.row-expand").first
+            if expand_btn.count():
+                expand_btn.click()
+                page.wait_for_timeout(800)
+                child_n = page.locator("#sku-table tbody tr.child-row.sku-row").count()
+                if child_n < 1:
+                    errors.append("product expand produced no child rows")
+                shots.append(shot(page, "board-1280-product-fold"))
+            page.locator("#list-view-seg button[data-view-mode='sku']").click()
+            page.wait_for_function(
+                "() => !location.search.includes('view_mode=product')"
             )
 
             # Insight popover
@@ -614,6 +669,110 @@ def main() -> int:
                     errors.append(f"shell file mount soft fail: {e}")
                 shell_page.close()
 
+            # --- Real prod-DB copy shots (read-only; DISABLE_WORKER) ---
+            if PROD_DB.exists() and sha256_file(PROD_DB) == EXPECTED_PROD_SHA:
+                copy_dir = ARTIFACTS
+                copy_dir.mkdir(parents=True, exist_ok=True)
+                real_db = copy_dir / "shop_intel.runtime-copy.sqlite3"
+                shutil.copy2(PROD_DB, real_db)
+                real_port = free_port()
+                real_base = f"http://127.0.0.1:{real_port}"
+                real_env = os.environ.copy()
+                real_env["SHOP_INTEL_DB_PATH"] = str(real_db)
+                real_env["SHOP_INTEL_RAW_DIR"] = str(tmp / "real-raw")
+                Path(real_env["SHOP_INTEL_RAW_DIR"]).mkdir(parents=True, exist_ok=True)
+                real_env["SHOP_INTEL_DISABLE_WORKER"] = "1"
+                real_log = tmp / "uvicorn-real.log"
+                real_fh = real_log.open("w", encoding="utf-8")
+                real_proc = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        "uvicorn",
+                        "app.main:app",
+                        "--host",
+                        "127.0.0.1",
+                        "--port",
+                        str(real_port),
+                        "--log-level",
+                        "warning",
+                    ],
+                    cwd=str(ROOT),
+                    env=real_env,
+                    stdout=real_fh,
+                    stderr=subprocess.STDOUT,
+                )
+                try:
+                    wait_health(real_base, timeout=50.0)
+                    with urllib.request.urlopen(real_base + "/api/projects", timeout=10) as resp:
+                        plist = json.loads(resp.read().decode()).get("projects") or []
+                    pid = (plist[0]["id"] if plist else "") or ""
+                    if not pid:
+                        errors.append("real-db copy: no projects")
+                    else:
+                        real_page = context.new_page()
+                        real_page.set_viewport_size({"width": 1280, "height": 800})
+                        real_page.goto(
+                            real_base + f"/?project_id={urllib.parse.quote(pid)}",
+                            wait_until="domcontentloaded",
+                            timeout=45000,
+                        )
+                        real_page.wait_for_function(
+                            "() => !!document.getElementById('kpi-strip') && document.querySelectorAll('#sku-table tbody tr.sku-row').length > 0",
+                            timeout=60000,
+                        )
+                        shots.append(shot(real_page, "real-1280-dual-line"))
+                        # Prefer EcoFlow / high-variant product if present
+                        real_page.locator("#list-view-seg button[data-view-mode='product']").click()
+                        real_page.wait_for_function(
+                            "() => location.search.includes('view_mode=product')",
+                            timeout=15000,
+                        )
+                        real_page.wait_for_timeout(800)
+                        shots.append(shot(real_page, "real-1280-product-view"))
+                        exp = real_page.locator("#sku-table tbody tr.product-row button.row-expand").first
+                        if exp.count():
+                            exp.click()
+                            real_page.wait_for_timeout(1000)
+                            shots.append(shot(real_page, "real-1280-product-fold"))
+                        # Open drawer via URL deep-link (avoids row-click race after view switch)
+                        with urllib.request.urlopen(
+                            real_base + f"/api/projects/{urllib.parse.quote(pid)}/skus?limit=1",
+                            timeout=30,
+                        ) as resp:
+                            sk0 = (json.loads(resp.read().decode()).get("skus") or [{}])[0]
+                        vid = sk0.get("variant_id") or ""
+                        if vid:
+                            real_page.goto(
+                                real_base
+                                + f"/?project_id={urllib.parse.quote(pid)}&variant_id={urllib.parse.quote(vid)}",
+                                wait_until="domcontentloaded",
+                                timeout=45000,
+                            )
+                            real_page.wait_for_selector("#sku-drawer:not([hidden])", timeout=45000)
+                            real_page.wait_for_timeout(1000)
+                            shots.append(shot(real_page, "real-1280-drawer-ladder"))
+                        real_page.close()
+                except Exception as e:
+                    errors.append(f"real-db copy shots failed: {e}")
+                finally:
+                    real_proc.terminate()
+                    try:
+                        real_proc.wait(timeout=8)
+                    except Exception:
+                        real_proc.kill()
+                    try:
+                        real_fh.close()
+                    except Exception:
+                        pass
+                    # Ensure prod SHA unchanged after copy path
+                    if sha256_file(PROD_DB) != EXPECTED_PROD_SHA:
+                        errors.append("prod SHA changed after real-db copy accept path")
+            elif PROD_DB.exists():
+                errors.append(
+                    f"skip real shots: prod SHA {sha256_file(PROD_DB)} != {EXPECTED_PROD_SHA}"
+                )
+
             browser.close()
 
         if failed_responses:
@@ -625,7 +784,10 @@ def main() -> int:
             errors.append(
                 f"production DB changed during accept: before={before}/{before_sha} after={after}/{after_sha}"
             )
-        sha_drift = bool(after_sha and after_sha.lower() != EXPECTED_PROD_SHA.lower())
+        if after_sha and after_sha.lower() != EXPECTED_PROD_SHA.lower():
+            errors.append(
+                f"prod SHA256 mismatch: {after_sha} != {EXPECTED_PROD_SHA}"
+            )
         if db_path.resolve() == PROD_DB.resolve():
             errors.append("accept used production DB path")
 
@@ -638,10 +800,7 @@ def main() -> int:
             "prod_db_unchanged": before == after and before_sha == after_sha,
             "prod_sha256": after_sha,
             "prod_sha_expected": EXPECTED_PROD_SHA,
-            "prod_sha_drift": sha_drift,
         }
-        if sha_drift:
-            print(f"PROD_SHA_DRIFT current={after_sha} expected={EXPECTED_PROD_SHA}")
         print(json.dumps(report, ensure_ascii=False, indent=2))
         if errors:
             print("ACCEPT_BROWSER_FAIL")

@@ -87,7 +87,41 @@ select, input, textarea {
 .board-canvas {
   flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px;
   padding: 12px 16px 12px; background: var(--bg, var(--si-paper));
+  width: 100%; max-width: 1880px; margin-inline: auto; box-sizing: border-box;
 }
+.variant-label {
+  font-size: 12px; line-height: 1.3; margin-top: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+.variant-current-chip {
+  margin-top: 6px; padding: 6px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+  background: var(--insight-warm-bg, var(--si-warn-soft));
+  color: var(--insight-warm, var(--si-warn));
+}
+.product-title-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.row-expand {
+  border: 0; background: transparent; cursor: pointer; font: inherit; min-width: 1.2em;
+  color: var(--si-muted);
+}
+.row-expand-spacer { display: inline-block; width: 1.2em; }
+.child-row .child-title { padding-left: 8px; }
+.tree-guide {
+  display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-left: 2px solid var(--si-line);
+  border-bottom: 2px solid var(--si-line); vertical-align: middle;
+}
+.fold-row td { padding: 8px 12px; }
+.variant-ladder { margin: 12px 0; }
+.ladder-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.ladder-list { display: grid; gap: 6px; max-height: 280px; overflow: auto; }
+.ladder-row {
+  display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left;
+  padding: 8px 10px; border: 1px solid var(--si-line); border-radius: 8px;
+  background: var(--si-surface); color: inherit; font: inherit; cursor: pointer;
+}
+.ladder-row.is-current { border-color: var(--si-accent); background: var(--si-accent-soft); }
+.ladder-main { min-width: 0; flex: 1; }
+.ladder-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ladder-price { text-align: right; flex: none; }
 .board-kpi-card {
   flex: none; max-height: 60px; padding: 8px 10px; display: flex; align-items: stretch;
   position: relative;
@@ -170,7 +204,10 @@ select, input, textarea {
 
 .filter-bar {
   display: flex; flex-wrap: nowrap; gap: 6px; align-items: center;
-  overflow-x: auto; min-height: 36px; max-height: 44px;
+  overflow-x: auto; min-height: 36px; max-height: none;
+}
+@media (max-width: 1023px) {
+  .filter-bar { flex-wrap: wrap; max-height: none; overflow: visible; }
 }
 .filter-bar .field.inline { margin: 0; flex: none; white-space: nowrap; }
 .filter-bar .field.inline > span:not(.search-wrap) { display: none; }

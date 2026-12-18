@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 
 ALLOWED_SORT = frozenset({"price", "delta", "discount", "updated_at", "first_seen_at"})
+ALLOWED_PRODUCT_SORT = frozenset({"updated_at", "price_min", "discount_max", "variant_count"})
+ALLOWED_GROUP_BY = frozenset({"none", "product"})
 ALLOWED_ORDER = frozenset({"asc", "desc"})
 ALLOWED_KPI = frozenset({"down", "up", "promo", "oos", "new"})
 ALLOWED_LIMIT = frozenset({50, 100, 200})
@@ -38,9 +40,15 @@ class QueryFilter:
     offset: int = 0
     display_mode: str = "native"
     window: str = "30"
+    group_by: str = "none"
+    product_id: str | None = None
 
     def normalized(self) -> "QueryFilter":
-        sort = self.sort if self.sort in ALLOWED_SORT else "updated_at"
+        group_by = self.group_by if self.group_by in ALLOWED_GROUP_BY else "none"
+        if group_by == "product":
+            sort = self.sort if self.sort in ALLOWED_PRODUCT_SORT else "updated_at"
+        else:
+            sort = self.sort if self.sort in ALLOWED_SORT else "updated_at"
         order = self.order if self.order in ALLOWED_ORDER else "desc"
         limit = self.limit if self.limit in ALLOWED_LIMIT else 50
         offset = max(0, int(self.offset or 0))
@@ -68,6 +76,8 @@ class QueryFilter:
             offset=offset,
             display_mode=display,
             window=window,
+            group_by=group_by,
+            product_id=(self.product_id or "").strip() or None,
         )
 
 

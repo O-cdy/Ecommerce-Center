@@ -13,10 +13,10 @@ function siteLabel(s) {
   return u || "—";
 }
 
-export function nextSortState(col, curSort, curOrder) {
+export function nextSortState(col, curSort, curOrder, listView = "sku") {
   if (curSort !== col) return { sort: col, order: "desc" };
   if (curOrder === "desc") return { sort: col, order: "asc" };
-  return { sort: "updated_at", order: "desc" };
+  return { sort: listView === "product" ? "updated_at" : "updated_at", order: "desc" };
 }
 
 function ariaSort(col, sort, order) {
@@ -24,17 +24,219 @@ function ariaSort(col, sort, order) {
   return order === "asc" ? "ascending" : "descending";
 }
 
+function titleCell(s) {
+  const title = s.product_title || s.title || s.handle || "—";
+  const label = s.variant_label || "";
+  const flags = s.anomaly_flags || [];
+  const kids = [
+    el("span", { className: "title-text", text: title, title }),
+    flags.length ? el("span", { className: "pill warn", text: "异常" }) : null,
+  ];
+  if (label) {
+    kids.push(el("div", { className: "variant-label muted", text: label, title: label }));
+  }
+  return el("td", { className: "col-title" }, kids);
+}
+
 export function renderDataTable(
   root,
-  { skus = [], display = "native", fxBase = "USD", sort = "updated_at", order = "desc", density = "compact", onOpen, onSort } = {}
+  {
+    skus = [],
+    products = [],
+    listView = "sku",
+    display = "native",
+    fxBase = "USD",
+    sort = "updated_at",
+    order = "desc",
+    density = "compact",
+    expanded = {},
+    children = {},
+    loadingProductId = "",
+    onOpen,
+    onSort,
+    onToggleProduct,
+    onOpenProduct,
+  } = {}
 ) {
   clear(root);
   const wrap = el("div", {
     className: "table-wrap desktop-only sku-table-wrap",
     "data-density": density === "comfortable" ? "comfortable" : "compact",
+    "data-list-view": listView === "product" ? "product" : "sku",
   });
   const table = el("table", { className: "sku-table", id: "sku-table" });
 
+  if (listView === "product") {
+    const heads = [
+      ["产品", null, "col-title"],
+      ["规格数", "variant_count", "col-vc"],
+      ["品牌", null, "col-brand"],
+      ["站点", null, "col-site"],
+      ["价格", "price_min", "col-price"],
+      ["折扣", "discount_max", "col-discount"],
+      ["状态", null, "col-avail"],
+      ["采集", "updated_at", "col-captured"],
+    ];
+    const thead = el(
+      "thead",
+      {},
+      [
+        el(
+          "tr",
+          {},
+          heads.map(([label, col, cls]) => {
+            if (!col) return el("th", { text: label, scope: "col", className: cls });
+            const as = ariaSort(col, sort, order);
+            const btn = el("button", {
+              type: "button",
+              className: "th-sort",
+              "data-sort": col,
+              "aria-sort": as,
+              onClick: () => onSort && onSort(nextSortState(col, sort, order, "product")),
+            });
+            const icon =
+              as === "ascending" ? "sortAsc" : as === "descending" ? "sortDesc" : "sortNeutral";
+            btn.innerHTML = `<span>${label}</span>${iconHtml(icon)}`;
+            return el("th", { scope: "col", "aria-sort": as, className: cls }, [btn]);
+          })
+        ),
+      ]
+    );
+    const tbody = el("tbody", {});
+    if (!products.length) {
+      tbody.appendChild(el("tr", {}, [el("td", { colSpan: "8", className: "muted", text: "无数据" })]));
+    } else {
+      for (const p of products) {
+        const vc = Number(p.variant_count || 0);
+        const canExpand = vc > 1;
+        const isOpen = Boolean(expanded[p.product_id]);
+        const price =
+          display === "base"
+            ? formatMoneyRange(p.price_min_base, p.price_max_base, fxBase)
+            : formatMoneyRange(p.price_min, p.price_max, p.currency);
+        const disc =
+          p.discount_max != null
+            ? p.discount_min != null && p.discount_min !== p.discount_max
+              ? `${formatDiscount(p.discount_min)} – ${formatDiscount(p.discount_max)}`
+              : formatDiscount(p.discount_max)
+            : "—";
+        const status = `${p.available_count || 0} 可售 · ${p.oos_count || 0} 缺货`;
+        const titleKids = [];
+        if (canExpand) {
+          titleKids.push(
+            el("button", {
+              type: "button",
+              className: "row-expand",
+              "aria-expanded": String(isOpen),
+              "aria-label": isOpen ? "折叠规格" : "展开规格",
+              text: isOpen ? "▾" : "▸",
+              onClick: (e) => {
+                e.stopPropagation();
+                onToggleProduct && onToggleProduct(p.product_id);
+              },
+            })
+          );
+        } else {
+          titleKids.push(el("span", { className: "row-expand-spacer", text: "" }));
+        }
+        titleKids.push(
+          el("span", {
+            className: "title-text",
+            text: p.product_title || "—",
+            title: p.product_title || "",
+          })
+        );
+        if (vc > 1) {
+          titleKids.push(el("span", { className: "pill", text: `${vc} 个规格` }));
+        } else if (p.sample_variant_label) {
+          titleKids.push(
+            el("div", {
+              className: "variant-label muted",
+              text: p.sample_variant_label,
+              title: p.sample_variant_label,
+            })
+          );
+        }
+        if (vc === 1 && p.sample_sku) {
+          titleKids.push(el("div", { className: "muted", text: p.sample_sku }));
+        }
+
+        const openParent = () => {
+          if (vc === 1 && p.sample_variant_id) onOpen && onOpen(p.sample_variant_id);
+          else if (canExpand) onToggleProduct && onToggleProduct(p.product_id);
+          else if (p.sample_variant_id) onOpen && onOpen(p.sample_variant_id);
+        };
+
+        tbody.appendChild(
+          el(
+            "tr",
+            {
+              className: "sku-row product-row" + (isOpen ? " is-expanded" : ""),
+              tabIndex: 0,
+              role: "button",
+              onClick: openParent,
+              onKeyDown: (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  openParent();
+                }
+              },
+            },
+            [
+              el("td", { className: "col-title product-title-cell" }, titleKids),
+              el("td", { className: "col-vc", text: String(vc) }),
+              el("td", { className: "col-brand", text: p.brand || "—" }),
+              el("td", { className: "col-site", text: p.region || "—" }),
+              el("td", { className: "col-price" }, [el("div", { className: "price-main", text: price })]),
+              el("td", { className: "col-discount", text: disc }),
+              el("td", { className: "col-avail", text: status }),
+              el("td", { className: "col-captured", text: formatDateTime(p.captured_at) }),
+            ]
+          )
+        );
+
+        if (isOpen) {
+          if (loadingProductId === p.product_id && !(children[p.product_id] || []).length) {
+            tbody.appendChild(
+              el("tr", { className: "child-row" }, [
+                el("td", { colSpan: "8", className: "muted", text: "加载规格…" }),
+              ])
+            );
+          } else {
+            const kids = children[p.product_id] || [];
+            const shown = kids.slice(0, 15);
+            for (const s of shown) {
+              tbody.appendChild(renderSkuChildRow(s, display, fxBase, onOpen));
+            }
+            const remain = Math.max(0, vc - shown.length);
+            if (remain > 0) {
+              tbody.appendChild(
+                el("tr", { className: "child-row fold-row" }, [
+                  el("td", { colSpan: "8" }, [
+                    el("button", {
+                      type: "button",
+                      className: "linkish",
+                      text: `剩余 ${remain} 个规格已折叠 · 在抽屉中查看全部`,
+                      onClick: (e) => {
+                        e.stopPropagation();
+                        onOpenProduct && onOpenProduct(p);
+                      },
+                    }),
+                  ]),
+                ])
+              );
+            }
+          }
+        }
+      }
+    }
+    table.append(thead, tbody);
+    wrap.appendChild(table);
+    root.appendChild(wrap);
+    return;
+  }
+
+  // --- SKU flat ---
   const heads = [
     ["产品", null, "col-title"],
     ["SKU", null, "col-sku"],
@@ -62,7 +264,7 @@ export function renderDataTable(
             className: "th-sort",
             "data-sort": col,
             "aria-sort": as,
-            onClick: () => onSort && onSort(nextSortState(col, sort, order)),
+            onClick: () => onSort && onSort(nextSortState(col, sort, order, "sku")),
           });
           const icon =
             as === "ascending" ? "sortAsc" : as === "descending" ? "sortDesc" : "sortNeutral";
@@ -78,21 +280,53 @@ export function renderDataTable(
     tbody.appendChild(el("tr", {}, [el("td", { colSpan: "9", className: "muted", text: "无数据" })]));
   } else {
     for (const s of skus) {
-      const price = display === "base" ? s.price_base : s.price;
-      const cur = display === "base" ? fxBase : s.currency;
-      const compare =
-        display === "base"
-          ? s.compare_at_price != null && s.price && s.price_base != null
-            ? (s.compare_at_price / s.price) * s.price_base
-            : null
-          : s.compare_at_price;
-      const flags = (s.anomaly_flags || []).join(",");
-      const pct = formatDeltaPct(s.price, s.prev_price);
-      const absTip = formatDelta(s.delta_native, s.currency);
-      const open = () => onOpen && onOpen(s.variant_id);
-      const avail = Boolean(s.available);
+      tbody.appendChild(renderSkuFlatRow(s, display, fxBase, onOpen));
+    }
+  }
+  table.append(thead, tbody);
+  wrap.appendChild(table);
+  root.appendChild(wrap);
+}
 
-      const skuCell = el("td", { className: "col-sku" }, [
+function formatMoneyRange(min, max, cur) {
+  if (min == null && max == null) return "—";
+  if (min == null) return formatMoney(max, cur);
+  if (max == null || min === max) return formatMoney(min, cur);
+  return `${formatMoney(min, cur)} – ${formatMoney(max, cur)}`;
+}
+
+function renderSkuFlatRow(s, display, fxBase, onOpen) {
+  const price = display === "base" ? s.price_base : s.price;
+  const cur = display === "base" ? fxBase : s.currency;
+  const compare =
+    display === "base"
+      ? s.compare_at_price != null && s.price && s.price_base != null
+        ? (s.compare_at_price / s.price) * s.price_base
+        : null
+      : s.compare_at_price;
+  const flags = s.anomaly_flags || [];
+  const pct = formatDeltaPct(s.price, s.prev_price);
+  const absTip = formatDelta(s.delta_native, s.currency);
+  const open = () => onOpen && onOpen(s.variant_id);
+  const avail = Boolean(s.available);
+
+  return el(
+    "tr",
+    {
+      className: "sku-row" + (flags.length ? " row-anomaly" : ""),
+      tabIndex: 0,
+      role: "button",
+      onClick: open,
+      onKeyDown: (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          open();
+        }
+      },
+    },
+    [
+      titleCell({ ...s, anomaly_flags: flags }),
+      el("td", { className: "col-sku" }, [
         el("span", { className: "sku-text", text: s.sku || "—", title: s.sku || "" }),
         s.sku
           ? el("button", {
@@ -107,58 +341,71 @@ export function renderDataTable(
               },
             })
           : null,
-      ]);
+      ]),
+      el("td", { className: "col-brand", text: s.brand || "—" }),
+      el("td", { className: "col-site", text: siteLabel(s) }),
+      el("td", { className: "col-price" }, [
+        el("div", { className: "price-main", text: formatMoney(price, cur) }),
+        compare != null ? el("div", { className: "price-compare muted", text: formatMoney(compare, cur) }) : null,
+      ]),
+      el("td", {
+        className: "col-delta" + (s.delta_native > 0 ? " up" : s.delta_native < 0 ? " down" : ""),
+        text: pct,
+        title: absTip,
+      }),
+      el("td", { className: "col-discount", text: s.is_valid_promo ? formatDiscount(s.discount_rate) : "—" }),
+      el("td", { className: "col-avail" }, [
+        el("span", { className: "status-dot " + (avail ? "ok" : "muted"), "aria-hidden": "true" }),
+        el("span", { text: avail ? "可售" : "缺货" }),
+      ]),
+      el("td", { className: "col-captured", text: formatDateTime(s.captured_at) }),
+    ]
+  );
+}
 
-      const status = el("td", { className: "col-avail" }, [
+function renderSkuChildRow(s, display, fxBase, onOpen) {
+  const price = display === "base" ? s.price_base : s.price;
+  const cur = display === "base" ? fxBase : s.currency;
+  const open = () => onOpen && onOpen(s.variant_id);
+  return el(
+    "tr",
+    {
+      className: "sku-row child-row",
+      tabIndex: 0,
+      role: "button",
+      onClick: open,
+      onKeyDown: (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          open();
+        }
+      },
+    },
+    [
+      el("td", { className: "col-title child-title" }, [
+        el("span", { className: "tree-guide", "aria-hidden": "true" }),
         el("span", {
-          className: "status-dot " + (avail ? "ok" : "muted"),
+          className: "variant-label",
+          text: s.variant_label || s.sku || s.variant_id,
+          title: s.variant_label || "",
+        }),
+      ]),
+      el("td", { className: "col-vc", text: s.sku || "—" }),
+      el("td", { className: "col-brand", text: s.brand || "—" }),
+      el("td", { className: "col-site", text: siteLabel(s) }),
+      el("td", { className: "col-price" }, [el("div", { className: "price-main", text: formatMoney(price, cur) })]),
+      el("td", {
+        className: "col-discount",
+        text: s.is_valid_promo ? formatDiscount(s.discount_rate) : "—",
+      }),
+      el("td", { className: "col-avail" }, [
+        el("span", {
+          className: "status-dot " + (s.available ? "ok" : "muted"),
           "aria-hidden": "true",
         }),
-        el("span", { text: avail ? "可售" : "缺货" }),
-      ]);
-
-      const tr = el(
-        "tr",
-        {
-          className: "sku-row" + (flags ? " row-anomaly" : ""),
-          tabIndex: 0,
-          role: "button",
-          onClick: open,
-          onKeyDown: (e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              open();
-            }
-          },
-        },
-        [
-          el("td", { className: "col-title" }, [
-            el("span", { className: "title-text", text: s.title || s.handle || "—", title: s.title || "" }),
-            flags ? el("span", { className: "pill warn", text: "异常" }) : null,
-          ]),
-          skuCell,
-          el("td", { className: "col-brand", text: s.brand || "—" }),
-          el("td", { className: "col-site", text: siteLabel(s) }),
-          el("td", { className: "col-price" }, [
-            el("div", { className: "price-main", text: formatMoney(price, cur) }),
-            compare != null
-              ? el("div", { className: "price-compare muted", text: formatMoney(compare, cur) })
-              : null,
-          ]),
-          el("td", {
-            className: "col-delta" + (s.delta_native > 0 ? " up" : s.delta_native < 0 ? " down" : ""),
-            text: pct,
-            title: absTip,
-          }),
-          el("td", { className: "col-discount", text: s.is_valid_promo ? formatDiscount(s.discount_rate) : "—" }),
-          status,
-          el("td", { className: "col-captured", text: formatDateTime(s.captured_at) }),
-        ]
-      );
-      tbody.appendChild(tr);
-    }
-  }
-  table.append(thead, tbody);
-  wrap.appendChild(table);
-  root.appendChild(wrap);
+        el("span", { text: s.available ? "可售" : "缺货" }),
+      ]),
+      el("td", { className: "col-captured", text: formatDateTime(s.captured_at) }),
+    ]
+  );
 }
