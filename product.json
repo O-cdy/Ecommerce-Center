@@ -1,6 +1,6 @@
 {
   "id": "shop-intel",
-  "name": "shop-intel",
+  "name": "Ecommerce Center",
   "icon": "shop-intel",
   "enabled": true,
   "entry": "index.html",

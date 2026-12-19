@@ -462,7 +462,7 @@ async function bootStandalone() {
       back.href = `/web/shell/?view=board&project_id=${encodeURIComponent(id || "")}`;
     },
   });
-  document.title = `管理后台 · ${health.display_name || "shop-intel"}`;
+  document.title = `管理后台 · ${health.display_name || "Ecommerce Center"}`;
 }
 
 const isAdminPage =

@@ -14,12 +14,7 @@ function readTheme() {
 }
 
 function readLocale() {
-  // Prefer platform-locale; ignore legacy en leftovers once product forces zh on boot.
-  const cur = localStorage.getItem(LOCALE_KEY);
-  if (cur === "en" || cur === "zh") return cur;
-  const legacy = localStorage.getItem(LEGACY_LOCALE);
-  if (legacy === "en" || legacy === "zh") return legacy;
-  return "zh";
+  return localStorage.getItem(LOCALE_KEY) || localStorage.getItem(LEGACY_LOCALE) || "zh";
 }
 
 function applyTheme(theme, { notify = true } = {}) {
@@ -96,26 +91,25 @@ export function mountOhTopbar(root, opts = {}) {
 
   // Left: brand + optional project + view seg
   if (opts.brandText !== false) {
-    left.appendChild(el("strong", { className: "oh-topbar__brand", text: opts.brandText || "shop-intel" }));
+    left.appendChild(el("strong", { className: "oh-topbar__brand", text: opts.brandText || "Ecommerce Center" }));
   }
   if (mode !== "export" && opts.projectSelect) {
     left.appendChild(opts.projectSelect);
   }
   if (mode !== "export" && opts.showViewSeg !== false) {
-    // Product chrome is Chinese-first: always 看板/管理 (ignore locale / stale en cache).
     const seg = el("div", { className: "oh-topbar__seg", id: "oh-view-seg" }, [
       el("button", {
         type: "button",
         "data-view": "board",
         "aria-pressed": String((opts.view || "board") === "board"),
-        text: "看板",
+        text: t("看板", "Board"),
         onClick: () => opts.onViewChange && opts.onViewChange("board"),
       }),
       el("button", {
         type: "button",
         "data-view": "admin",
         "aria-pressed": String(opts.view === "admin"),
-        text: "管理",
+        text: t("管理", "Admin"),
         onClick: () => opts.onViewChange && opts.onViewChange("admin"),
       }),
     ]);
@@ -251,22 +245,10 @@ export function mountOhTopbar(root, opts = {}) {
       type: "button",
       className: "oh-icon-btn",
       id: "oh-user",
-      title: t("账户", "Account"),
-      "aria-label": t("账户", "Account"),
+      title: t("账户（占位）", "Account (placeholder)"),
+      "aria-label": t("账户（占位）", "Account (placeholder)"),
       html: iconHtml("user"),
-      onClick: () => {
-        let toast = document.getElementById("si-toast");
-        if (!toast) {
-          toast = el("div", { id: "si-toast", className: "si-toast", hidden: true });
-          document.body.appendChild(toast);
-        }
-        toast.textContent = t("账号体系暂未接入", "Account system not connected yet");
-        toast.hidden = false;
-        clearTimeout(toast._timer);
-        toast._timer = setTimeout(() => {
-          toast.hidden = true;
-        }, 1400);
-      },
+      disabled: true,
     })
   );
 
@@ -295,7 +277,7 @@ export function mountOhTopbar(root, opts = {}) {
         b.setAttribute("aria-pressed", String(b.dataset.view === view));
       });
     },
-    setFxText(text, meta = {}) {
+    setFxText(text) {
       let badge = mid.querySelector(".oh-topbar__fx");
       if (!badge) {
         badge = el("span", { className: "oh-topbar__fx" }, [
@@ -303,24 +285,17 @@ export function mountOhTopbar(root, opts = {}) {
           el("span", { className: "oh-topbar__fx-text", text: text || "" }),
         ]);
         mid.insertBefore(badge, mid.firstChild);
-      } else {
-        let label = badge.querySelector(".oh-topbar__fx-text");
-        if (!label) {
-          if (!badge.querySelector(".oh-topbar__online")) {
-            badge.insertBefore(
-              el("span", { className: "oh-topbar__online", "aria-hidden": "true" }),
-              badge.firstChild
-            );
-          }
-          label = el("span", { className: "oh-topbar__fx-text" });
-          badge.appendChild(label);
+        return;
+      }
+      let label = badge.querySelector(".oh-topbar__fx-text");
+      if (!label) {
+        if (!badge.querySelector(".oh-topbar__online")) {
+          badge.insertBefore(el("span", { className: "oh-topbar__online", "aria-hidden": "true" }), badge.firstChild);
         }
-        label.textContent = text || "";
+        label = el("span", { className: "oh-topbar__fx-text" });
+        badge.appendChild(label);
       }
-      if (meta && meta.title) {
-        badge.title = meta.title;
-        badge.setAttribute("aria-label", meta.title);
-      }
+      label.textContent = text || "";
     },
     /** Hide/show board-only mid chrome (FX + native/USD). Admin view should pass false. */
     setBoardChromeVisible(visible) {

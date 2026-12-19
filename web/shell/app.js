@@ -146,7 +146,7 @@ async function boot() {
   };
 
   topbarApi = mountOhTopbar(document.getElementById("oh-topbar-root"), {
-    brandText: health.display_name || "shop-intel",
+    brandText: health.display_name || "Ecommerce Center",
     mode: "standalone",
     view,
     projectSelect: projectSelectWrap,
@@ -163,7 +163,7 @@ async function boot() {
     onLocaleChange: () => show(view),
   });
 
-  document.title = health.display_name || "shop-intel";
+  document.title = health.display_name || "Ecommerce Center";
   await show(view);
 }
 

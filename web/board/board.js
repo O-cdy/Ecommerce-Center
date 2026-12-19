@@ -511,7 +511,7 @@ async function bootStandalone() {
 
   let boardApi = null;
   const topbar = mountOhTopbar(topRoot, {
-    brandText: health.display_name || "shop-intel",
+    brandText: health.display_name || "Ecommerce Center",
     mode: host === "export" ? "export" : "standalone",
     showViewSeg: host !== "export",
     view: "board",
@@ -553,7 +553,7 @@ async function bootStandalone() {
     display: state.display,
     onFxMeta: (t, meta) => topbar.setFxText(t, meta),
   });
-  document.title = `看板 · ${health.display_name || "shop-intel"}`;
+  document.title = `看板 · ${health.display_name || "Ecommerce Center"}`;
 }
 
 const isBoardPage =

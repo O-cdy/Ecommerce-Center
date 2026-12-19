@@ -22,9 +22,9 @@ def _load_display_name() -> str:
     manifest = ROOT / "manifest.json"
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
-        return data.get("display_name") or "shop-intel"
+        return data.get("display_name") or "Ecommerce Center"
     except Exception:
-        return "shop-intel"
+        return "Ecommerce Center"
 
 
 def _worker_disabled() -> bool:
@@ -47,7 +47,7 @@ async def lifespan(app: FastAPI):
         scheduler.stop()
 
 
-app = FastAPI(title="shop-intel", lifespan=lifespan)
+app = FastAPI(title="Ecommerce Center", lifespan=lifespan)
 app.include_router(projects.router)
 app.include_router(sites.router)
 app.include_router(jobs.router)
@@ -72,7 +72,7 @@ def index():
     page = web_root / "shell" / "index.html"
     if page.exists():
         return FileResponse(page)
-    return HTMLResponse("<h1>shop-intel</h1><p>Start web UI under /web/shell/</p>")
+    return HTMLResponse("<h1>Ecommerce Center</h1><p>Start web UI under /web/shell/</p>")
 
 
 @app.get("/web/board")
