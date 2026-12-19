@@ -14,7 +14,12 @@ function readTheme() {
 }
 
 function readLocale() {
-  return localStorage.getItem(LOCALE_KEY) || localStorage.getItem(LEGACY_LOCALE) || "zh";
+  // Prefer platform-locale; ignore legacy en leftovers once product forces zh on boot.
+  const cur = localStorage.getItem(LOCALE_KEY);
+  if (cur === "en" || cur === "zh") return cur;
+  const legacy = localStorage.getItem(LEGACY_LOCALE);
+  if (legacy === "en" || legacy === "zh") return legacy;
+  return "zh";
 }
 
 function applyTheme(theme, { notify = true } = {}) {
@@ -97,19 +102,20 @@ export function mountOhTopbar(root, opts = {}) {
     left.appendChild(opts.projectSelect);
   }
   if (mode !== "export" && opts.showViewSeg !== false) {
+    // Product chrome is Chinese-first: always 看板/管理 (ignore locale / stale en cache).
     const seg = el("div", { className: "oh-topbar__seg", id: "oh-view-seg" }, [
       el("button", {
         type: "button",
         "data-view": "board",
         "aria-pressed": String((opts.view || "board") === "board"),
-        text: t("看板", "Board"),
+        text: "看板",
         onClick: () => opts.onViewChange && opts.onViewChange("board"),
       }),
       el("button", {
         type: "button",
         "data-view": "admin",
         "aria-pressed": String(opts.view === "admin"),
-        text: t("管理", "Admin"),
+        text: "管理",
         onClick: () => opts.onViewChange && opts.onViewChange("admin"),
       }),
     ]);
@@ -245,10 +251,22 @@ export function mountOhTopbar(root, opts = {}) {
       type: "button",
       className: "oh-icon-btn",
       id: "oh-user",
-      title: t("账户（占位）", "Account (placeholder)"),
-      "aria-label": t("账户（占位）", "Account (placeholder)"),
+      title: t("账户", "Account"),
+      "aria-label": t("账户", "Account"),
       html: iconHtml("user"),
-      disabled: true,
+      onClick: () => {
+        let toast = document.getElementById("si-toast");
+        if (!toast) {
+          toast = el("div", { id: "si-toast", className: "si-toast", hidden: true });
+          document.body.appendChild(toast);
+        }
+        toast.textContent = t("账号体系暂未接入", "Account system not connected yet");
+        toast.hidden = false;
+        clearTimeout(toast._timer);
+        toast._timer = setTimeout(() => {
+          toast.hidden = true;
+        }, 1400);
+      },
     })
   );
 
@@ -277,7 +295,7 @@ export function mountOhTopbar(root, opts = {}) {
         b.setAttribute("aria-pressed", String(b.dataset.view === view));
       });
     },
-    setFxText(text) {
+    setFxText(text, meta = {}) {
       let badge = mid.querySelector(".oh-topbar__fx");
       if (!badge) {
         badge = el("span", { className: "oh-topbar__fx" }, [
@@ -285,17 +303,24 @@ export function mountOhTopbar(root, opts = {}) {
           el("span", { className: "oh-topbar__fx-text", text: text || "" }),
         ]);
         mid.insertBefore(badge, mid.firstChild);
-        return;
-      }
-      let label = badge.querySelector(".oh-topbar__fx-text");
-      if (!label) {
-        if (!badge.querySelector(".oh-topbar__online")) {
-          badge.insertBefore(el("span", { className: "oh-topbar__online", "aria-hidden": "true" }), badge.firstChild);
+      } else {
+        let label = badge.querySelector(".oh-topbar__fx-text");
+        if (!label) {
+          if (!badge.querySelector(".oh-topbar__online")) {
+            badge.insertBefore(
+              el("span", { className: "oh-topbar__online", "aria-hidden": "true" }),
+              badge.firstChild
+            );
+          }
+          label = el("span", { className: "oh-topbar__fx-text" });
+          badge.appendChild(label);
         }
-        label = el("span", { className: "oh-topbar__fx-text" });
-        badge.appendChild(label);
+        label.textContent = text || "";
       }
-      label.textContent = text || "";
+      if (meta && meta.title) {
+        badge.title = meta.title;
+        badge.setAttribute("aria-label", meta.title);
+      }
     },
     /** Hide/show board-only mid chrome (FX + native/USD). Admin view should pass false. */
     setBoardChromeVisible(visible) {
