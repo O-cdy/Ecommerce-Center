@@ -5,5 +5,13 @@ var/
 /data/
 .pytest_cache/
 *.pyc
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.bak
+*.log
+backups/
+logs/
 .coverage
 htmlcov/
