@@ -4,6 +4,7 @@ import { bindScrollRoot } from "../vendor/oh-admin-kit/page-frame.js";
 import { probeBadge } from "./components/status-badge.js";
 import { bindDrawerValidation, closeSideDrawer, openSideDrawer } from "../vendor/oh-admin-kit/side-drawer.js";
 import { confirmDialog } from "../vendor/oh-admin-kit/confirm-dialog.js";
+import "../vendor/oh/pagination-bar.js";
 import { renderPagination } from "../vendor/oh-admin-kit/pagination.js";
 import { bindTableSelection, renderRowActions } from "../vendor/oh-admin-kit/table.js";
 import { makeStickyList } from "./components/sticky-list.js";

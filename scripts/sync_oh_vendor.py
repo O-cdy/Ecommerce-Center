@@ -15,7 +15,23 @@ KIT_DEST = ROOT / "web" / "vendor" / "oh-admin-kit"
 SYNC = OH_ROOT / "tools" / "sync_shared_ui.py"
 KIT_SYNC = OH_ROOT / "tools" / "sync_admin_kit.py"
 KIT_SRC = OH_ROOT / "packages" / "admin-kit" / "src"
-NAMES = ["tokens.css", "icons.js", "i18n.js", "topbar.js", "layout.css", "topbar.css", "primitives.css"]
+NAMES = [
+    "tokens.css",
+    "icons.js",
+    "i18n.js",
+    "topbar.js",
+    "delta-badge.js",
+    "info-tip.js",
+    "pagination-bar.js",
+    "layout.css",
+    "topbar.css",
+    "primitives.css",
+    "kpi-card.css",
+    "rank-list.css",
+    "delta-badge.css",
+    "info-tip.css",
+    "pagination-bar.css",
+]
 KIT_NAMES = [
     "dom.js",
     "http.js",
