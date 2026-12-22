@@ -1,0 +1,487 @@
+{
+  "schema": "shop-intel.sites.v1",
+  "project_id": "ess",
+  "note": "冷启动 seed。运行真源是 SQLite，不是本文件，也不是 onboard_ess_sites.py。",
+  "sites": [
+    {
+      "brand": "Anker SOLIX",
+      "base_url": "https://au.ankersolix.com",
+      "region": "AU",
+      "form": "子域名",
+      "currency": "AUD",
+      "enabled": true
+    },
+    {
+      "brand": "Anker SOLIX",
+      "base_url": "https://be.ankersolix.com",
+      "region": "BE",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Anker SOLIX",
+      "base_url": "https://ca.ankersolix.com",
+      "region": "CA",
+      "form": "子域名",
+      "currency": "CAD",
+      "enabled": true
+    },
+    {
+      "brand": "Anker SOLIX",
+      "base_url": "https://de.ankersolix.com",
+      "region": "DE",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Anker SOLIX",
+      "base_url": "https://eu.ankersolix.com",
+      "region": "EU",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Anker SOLIX",
+      "base_url": "https://fr.ankersolix.com",
+      "region": "FR",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Anker SOLIX",
+      "base_url": "https://it.ankersolix.com",
+      "region": "IT",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Anker SOLIX",
+      "base_url": "https://nl.ankersolix.com",
+      "region": "NL",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Anker SOLIX",
+      "base_url": "https://uk.ankersolix.com",
+      "region": "UK",
+      "form": "子域名",
+      "currency": "GBP",
+      "enabled": true
+    },
+    {
+      "brand": "Anker SOLIX",
+      "base_url": "https://us.ankersolix.com",
+      "region": "US",
+      "form": "子域名",
+      "currency": "USD",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://br.bluettipower.com",
+      "region": "BR",
+      "form": "子域名",
+      "currency": "BRL",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://cl.bluettipower.com",
+      "region": "CL",
+      "form": "子域名",
+      "currency": "CLP",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://de.bluettipower.eu",
+      "region": "DE",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://es.bluettipower.eu",
+      "region": "ES",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://fr.bluettipower.eu",
+      "region": "FR",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://ie.bluettipower.eu",
+      "region": "IE",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://it.bluettipower.eu",
+      "region": "IT",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://kr.bluettipower.com",
+      "region": "KR",
+      "form": "子域名",
+      "currency": "KRW",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://mx.bluettipower.com",
+      "region": "MX",
+      "form": "子域名",
+      "currency": "MXN",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://ng.bluettipower.com",
+      "region": "NG",
+      "form": "子域名",
+      "currency": "NGN",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://sa.bluettipower.com",
+      "region": "SA",
+      "form": "子域名",
+      "currency": "SAR",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://www.bluetti.jp",
+      "region": "JP",
+      "form": "独立域",
+      "currency": "JPY",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://www.bluettipower.ca",
+      "region": "CA",
+      "form": "独立域",
+      "currency": "CAD",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://www.bluettipower.co.uk",
+      "region": "UK",
+      "form": "独立域",
+      "currency": "GBP",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://www.bluettipower.com",
+      "region": "US",
+      "form": "独立域",
+      "currency": "USD",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://www.bluettipower.com.au",
+      "region": "AU",
+      "form": "独立域",
+      "currency": "AUD",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://www.bluettipower.eu",
+      "region": "EU",
+      "form": "独立域",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "BLUETTI",
+      "base_url": "https://www.bluettipower.nz",
+      "region": "NZ",
+      "form": "独立域",
+      "currency": "NZD",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://au.ecoflow.com",
+      "region": "AU",
+      "form": "子域名",
+      "currency": "AUD",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://br.ecoflow.com",
+      "region": "BR",
+      "form": "子域名",
+      "currency": "BRL",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://ca.ecoflow.com",
+      "region": "CA",
+      "form": "子域名",
+      "currency": "CAD",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://ch.ecoflow.com",
+      "region": "CH",
+      "form": "子域名",
+      "currency": "CHF",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://de.ecoflow.com",
+      "region": "DE",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://ecoflow-timber.com.br",
+      "region": "BR",
+      "form": "根域",
+      "currency": "BRL",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://es.ecoflow.com",
+      "region": "ES",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://eu.ecoflow.com",
+      "region": "EU",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://fr.ecoflow.com",
+      "region": "FR",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://it.ecoflow.com",
+      "region": "IT",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://jp.ecoflow.com",
+      "region": "JP",
+      "form": "子域名",
+      "currency": "JPY",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://kr.ecoflow.com",
+      "region": "KR",
+      "form": "子域名",
+      "currency": "KRW",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://mx.ecoflow.com",
+      "region": "MX",
+      "form": "子域名",
+      "currency": "MXN",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://nl.ecoflow.com",
+      "region": "NL",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://ph.ecoflow.com",
+      "region": "PH",
+      "form": "子域名",
+      "currency": "PHP",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://sa.ecoflow.com",
+      "region": "SA",
+      "form": "子域名",
+      "currency": "SAR",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://uk.ecoflow.com",
+      "region": "UK",
+      "form": "子域名",
+      "currency": "GBP",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://us.ecoflow.com",
+      "region": "US",
+      "form": "子域名",
+      "currency": "USD",
+      "enabled": true
+    },
+    {
+      "brand": "EcoFlow",
+      "base_url": "https://za.ecoflow.com",
+      "region": "ZA",
+      "form": "子域名",
+      "currency": "ZAR",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://au.jackery.com",
+      "region": "AU",
+      "form": "子域名",
+      "currency": "AUD",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://ca.jackery.com",
+      "region": "CA",
+      "form": "子域名",
+      "currency": "CAD",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://de.jackery.com",
+      "region": "DE",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://es.jackery.com",
+      "region": "ES",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://eu.jackery.com",
+      "region": "EU",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://fr.jackery.com",
+      "region": "FR",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://hk.jackery.com",
+      "region": "HK",
+      "form": "子域名",
+      "currency": "HKD",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://it.jackery.com",
+      "region": "IT",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://jackery.jp",
+      "region": "JP",
+      "form": "根域",
+      "currency": "JPY",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://kr.jackery.com",
+      "region": "KR",
+      "form": "子域名",
+      "currency": "KRW",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://nl.jackery.com",
+      "region": "NL",
+      "form": "子域名",
+      "currency": "EUR",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://uk.jackery.com",
+      "region": "UK",
+      "form": "子域名",
+      "currency": "GBP",
+      "enabled": true
+    },
+    {
+      "brand": "Jackery",
+      "base_url": "https://www.jackery.com",
+      "region": "US",
+      "form": "独立域",
+      "currency": "USD",
+      "enabled": true
+    }
+  ]
+}

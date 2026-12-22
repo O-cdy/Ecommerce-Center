@@ -18,7 +18,7 @@ shop-intel 是纯新建的 service 产品。一期在本机为你本人采集竞
 - 宪法核对：`CONSTITUTION.md` 第 2 条已允许 `static` 与 `service` 并存。`docs/adr/0006-product-kickoff-and-dual-runtime.md` 把进程挂载留在独立 ADR，不写进宪法。本期不改宪法正文。账号后端仍未接通，标「未启用」。
 - 底座还要决定的事：等本产品第一个垂直切片在本机跑通之后，再把已经验证的 service 默认基底和挂载口径写回 `docs/specs/product-architecture.md` 和底座 ADR。本期不改这两处。
 - G4 能验证：产品根内的静态 `entry` 能单独离线打开，也能在壳的内容区打开；页上写明服务如何启动，以及服务不可用时读者看到什么。
-- G4 标未启用 / 未验证：Uvicorn 进程、REST API、SQLite、采集子进程、汇率刷新、`127.0.0.1:8767` 是否在听。侧栏能打开入口，不等于服务已接通。
+- G4 标未启用 / 未验证：Uvicorn 进程、REST API、SQLite、采集子进程、汇率刷新、runtime 端口（缺省 `127.0.0.1:8768`）是否在听。侧栏能打开入口，不等于服务已接通。
 
 ## 3. 复杂度
 
@@ -86,7 +86,7 @@ Frankfurter：`https://api.frankfurter.app/latest?from=USD` 无密钥返回成�
 | 存储 | SQLite，WAL，Repository，标准 SQL | PostgreSQL；页面里直接调用 `sqlite3` | 本机没有数据库服务。业务直接写驱动后无法换库 | 0001 |
 | 采集 | 子进程 + 任务表，短事务 | 消息队列；请求里同步采集 | 队列对本机单人是多余进程。同步采集会占住页面 | 0001 |
 | 汇率 | 仓库内版本化兜底表；可选每日 Frankfurter；失败回退最近成功版本，再回退兜底表 | 只手写汇率；付费源 | 手写不能当系统默认。付费源要密钥 | 0001 |
-| 挂载 | 壳只挂离线入口。操作走 `127.0.0.1:8767` | 产品页再套一层 iframe；本期改 `shell.html` | 双层 iframe 已否决。本期不改底座壳 | 0002 |
+| 挂载 | 壳只挂离线入口。操作走 runtime 端口，缺省 `127.0.0.1:8768` | 产品页再套一层 iframe；本期改 `shell.html` | 双层 iframe 已否决。本期不改底座壳 | 0002 |
 
 - 是否偏离底座默认推荐基底：service 基底在底座文档里尚未写死。本方案把 Python 3.11 + SQLite + 产品自有进程写在产品 ADR 0001。本期不改 `docs/specs/product-architecture.md`。
 
@@ -102,6 +102,8 @@ Frankfurter：`https://api.frankfurter.app/latest?from=USD` 无密钥返回成�
 
 业务日按 `Asia/Shanghai`。`captured_at` 存 UTC。
 
+采集运行配置只读 `collect_settings`（每日时刻、档位、错过整点是否补跑）。`jobs` 之外用 `job_site_runs` 记每站状态。HTTP 429 带 `Retry-After` 时该站延后，不阻塞后续站点。禁止用代码常量、未提交 diff 或历史 49 站脚本充当第二真源。
+
 站点第一次探测时，用同一变体比较两个接口。比值不是约 100 时，该站点标为口径未确认，不写入价格列，也不进入每日全量。
 
 ## 7. 配置、密钥与 design tokens
@@ -109,7 +111,7 @@ Frankfurter：`https://api.frankfurter.app/latest?from=USD` 无密钥返回成�
 - 配置分层：`manifest.json` 是展示名的唯一人工编辑处。`id` 与目录名保持 `shop-intel`。出厂默认可提交。本机覆盖放在不提交的本地配置。数据目录不提交。
 - 展示名下发：侧栏名、离线入口标题、以后的看板和管理标题、浏览器标题，都使用这一份 `display_name`。页面源码和 Python 业务代码不写死展示名。离线入口在生成时写入，因为用文件方式打开时不能再请求配置。服务页面在运行时读取同一份 `manifest.json`。
 - 密钥：一期没有密钥。Frankfurter 不使用密钥。日志不写原始载荷，也不写密钥。
-- 绑定：代码默认 `127.0.0.1:8767`。要听其他地址必须改本机配置，并写明网络是受控的。
+- 绑定：代码默认读 `.oharness/runtime.json` 的 `products.shop-intel.port`，缺省 `127.0.0.1:8768`。要听其他地址必须改本机配置，并写明网络是受控的。
 - design tokens：不参考。不抄数值。具体版面在 G4 通过、写业务前端之前，用示意图对齐。
 
 ## 8. 迁移差距（如有）
@@ -123,8 +125,9 @@ Frankfurter：`https://api.frankfurter.app/latest?from=USD` 无密钥返回成�
 ## 9. 壳适配
 
 - 壳的 iframe 只加载产品根内的 `index.html`。产品页不画产品侧栏，不改侧栏结构。
-- 单独打开入口时铺满自己的视口，可纵向滚动，不横向滚动。
-- 固定外观，界面中文。不读写 `platform-theme`、`platform-locale`、`platform-rail`。
+- 单独打开入口时铺满自己的视口，不横向滚动。页面自己声明布局模式：大屏看板和后台项目页可以单屏不滚；站点、汇率、任务表由本页内部滚动区滚动；窄屏整页纵向滚动。后台采集策略用挂到 `body` 的右侧抽屉展开，任务列表保留表头加 3 行的最低高度；极端矮屏只允许任务页降级为整页滚动。
+- 固定外观，界面中文。顶栏读取 `platform-theme`、`platform-locale`；启动不得覆盖用户已保存的语言偏好。
+- AI 与双语预留：界面语言跟底座 `platform-locale`。本产品不建模型密钥页，不把密钥写入可提交树。内容翻译、领域 Prompt 和产品 AI 开关另阶段，未接底座 gateway 前标 reserved。归属见底座 [ADR 0009](../../../docs/adr/0009-system-settings-vs-product-settings.md)。
 - 产品自己的浏览器存储键使用 `shop-intel-` 前缀。
 - 控件带可访问名称。
 - 服务未启动时，入口仍显示说明，不请求 `127.0.0.1`。
@@ -167,4 +170,4 @@ Frankfurter：`https://api.frankfurter.app/latest?from=USD` 无密钥返回成�
 - `id` 和目录名保持 `shop-intel`，不随展示名改变。
 - 离线入口、以后的看板和管理后台、浏览器标题，都使用这一份展示名。
 - 前端第三方库放在产品目录内，用相对路径引用。禁止外网 CDN。
-- 日常命令分开：打开 `index.html` 或壳，是看静态入口。启动 `127.0.0.1:8767` 的命令在服务实现之前不存在，不能把「没有进程」说成服务已接通。
+- 日常命令分开：打开 `index.html` 或壳，是看静态入口。启动 runtime 端口（缺省 `127.0.0.1:8768`）的命令在服务实现之前不存在，不能把「没有进程」说成服务已接通。

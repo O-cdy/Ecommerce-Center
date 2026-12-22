@@ -1,5 +1,47 @@
 # 开发变更
 
+## 2026-12-20T12:25:00Z
+
+后台晚间走查根因：矮屏策略改 body 抽屉并保住任务列表高度；窄屏项目改按钮菜单并核对点击命中；站点加载/空/错分开并合并 `/sites`；启动加超时；任务结论去重，未知站数不标成功；后端改返回代码，顶栏跟随语言且切语言不整页重建；关于面板按打开方式说明。验收改为真实数据行或确认空态。骨架仍在产品内。未提交。未切正式库，未开调度。新闻仓未改。
+
+### 测试清单
+- [x] `pytest` 88 绿
+- [x] `accept_admin.py` `ACCEPT_ADMIN_OK`；`accept_browser.py` `ACCEPT_BROWSER_OK`
+- [x] 正式库 SHA=`376B0976FC637CB9EB03741742510391BB5544CD34F9618F7724DE1B2B6AAE8B` 开始/结束一致
+- [x] live `/api/health`：`db_is_production=false`，`worker_disabled=true`，`scheduler.registered=false`
+- [x] 新闻阅读页大屏 `data-layout=wide` 不整页滚；390 `data-layout=narrow` 可纵向滚动、无横向溢出
+
+## 2026-12-20T12:40:00Z
+
+后台 Top 6：搜索框不再随输入重建；启动/切页失败先挂顶栏再给中文错误和重试。产品内 `page-frame` 接管四页骨架，任务明细插入同一滚动区。1024–1279 藏次要列。任务无明细时成功/失败站点数为未知，无统计标「结果未知」。390 顶栏不再把品牌名竖排。底座只追加布局模式约定，骨架未搬进 `packages/shared-ui`。8767 仍挂拷贝库且 `SHOP_INTEL_DISABLE_WORKER=1`。未提交。未切正式库，未开调度。新闻仓未改。
+
+### 测试清单
+- [x] `pytest` 88 绿
+- [x] `accept_admin.py` `ACCEPT_ADMIN_OK`；`accept_browser.py` `ACCEPT_BROWSER_OK`
+- [x] 正式库 SHA=`376B0976FC637CB9EB03741742510391BB5544CD34F9618F7724DE1B2B6AAE8B` 开始/结束一致
+- [x] live `/api/health`：`db_is_production=false`，`worker_disabled=true`，`scheduler.registered=false`
+- [x] 新闻阅读页大屏 `data-layout=wide` 不整页滚；390 `data-layout=narrow` 可纵向滚动、无横向溢出
+
+## 2026-12-19T16:19:32Z
+
+Stage A：大屏站点表由 `.sites-table-wrap` 自己做表内滚动；今日只认当天业务日，更早落库只出现在「最近成功采集」并标明非逐站成功；无站点明细时失败数未知不写 0。启动不再覆盖 `platform-locale`。8767 仍挂拷贝库且 `SHOP_INTEL_DISABLE_WORKER=1`。未提交。未切正式库，未开调度。
+
+### 测试清单
+- [x] `pytest` 88 绿
+- [x] `accept_admin.py` `ACCEPT_ADMIN_OK`；`accept_browser.py` `ACCEPT_BROWSER_OK`
+- [x] 正式库 SHA=`376B0976FC637CB9EB03741742510391BB5544CD34F9618F7724DE1B2B6AAE8B` 开始/结束一致
+- [x] live `/api/health`：`db_is_production=false`，`worker_disabled=true`，`scheduler.registered=false`
+
+## 2026-12-19T10:45:00Z
+
+Phase 1–3：采集防封与任务可观测；后台地址状态、抽屉化、站点清单导入导出、汇率逐币种来源；底座顶栏回写后 `VENDOR_OK`。`onboard_ess_sites.py` 仍 49 站。8767 已改挂拷贝库并 `SHOP_INTEL_DISABLE_WORKER=1`。未提交。
+
+### 测试清单
+- [x] `pytest` 86 绿
+- [x] `accept_admin.py` `ACCEPT_ADMIN_OK`；`accept_browser.py` `ACCEPT_BROWSER_OK`
+- [x] 正式库 SHA=`376B0976FC637CB9EB03741742510391BB5544CD34F9618F7724DE1B2B6AAE8B` 开始/结束一致
+- [x] 新闻阅读页 `http://127.0.0.1:8765/var/board.html` 主题切换与 390 无横向溢出
+
 ## 2026-12-18T19:45:00Z
 
 `d0bf83c` 实机补修：更多筛选 Portal（`body` + `position:fixed`）消除弹层裁切与筛选栏竖滚动；品牌列 `104px`；跨站 USD 原币不叠双行价；同品规格 `<=6` 不内滚；accept 断言筛选栏无竖滚 + 弹层完整可见；fixture accept 显式 `pop(DISABLE_WORKER)` 避免继承 8767 环境导致采空。

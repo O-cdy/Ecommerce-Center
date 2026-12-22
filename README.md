@@ -10,9 +10,9 @@ python -m pip install -r requirements.txt
 python -m app.main
 ```
 
-浏览器打开：<http://127.0.0.1:8767/>（壳） / <http://127.0.0.1:8767/web/admin/> / <http://127.0.0.1:8767/web/board/>
+浏览器打开：<http://127.0.0.1:8768/>（壳） / <http://127.0.0.1:8768/web/admin/> / <http://127.0.0.1:8768/web/board/>
 
-默认绑定 `127.0.0.1:8767`。数据在 `data/`（已 gitignore）。
+默认绑定读 `.oharness/runtime.json` 的 `products.shop-intel.port`，缺省 `127.0.0.1:8768`。数据在 `data/`（已 gitignore）。
 
 ## 测试
 
