@@ -9,6 +9,7 @@ import {
 import { anomalyBadgeText } from "../anomaly.js";
 import { renderPriceChart } from "./price-chart.js";
 import { renderVariantLadder } from "./variant-ladder.js";
+import { availLabel, eventLabel, t } from "../board-i18n.js";
 
 function shortDomain(baseUrl) {
   let s = (baseUrl || "").trim();
@@ -48,9 +49,9 @@ function optionText(raw) {
 }
 
 function showToast(msg) {
-  let t = document.getElementById("si-toast");
+  let t = document.getElementById("oh-toast") || document.getElementById("si-toast");
   if (!t) {
-    t = el("div", { id: "si-toast", className: "si-toast", hidden: true });
+    t = el("div", { id: "oh-toast", className: "oh-toast si-toast", hidden: true });
     document.body.appendChild(t);
   }
   t.textContent = msg;
@@ -219,9 +220,9 @@ export function renderSkuDrawer(
     Number(latest.compare_at_price) > Number(latest.price);
 
   const stickyMeta = [
-    latest.available ? "可售" : "缺货",
-    latest.is_valid_promo ? `折扣 ${formatDiscount(latest.discount_rate)}` : "",
-    compareOk ? `划线 ${formatMoney(latest.compare_at_price, latest.currency)}` : "",
+    availLabel(latest.available),
+    latest.is_valid_promo ? t(`折扣 ${formatDiscount(latest.discount_rate)}`, `Discount ${formatDiscount(latest.discount_rate)}`) : "",
+    compareOk ? t(`划线 ${formatMoney(latest.compare_at_price, latest.currency)}`, `Compare ${formatMoney(latest.compare_at_price, latest.currency)}`) : "",
   ].filter(Boolean);
 
   const productUrl = safeHttpUrl(latest.source_url);
@@ -347,7 +348,7 @@ export function renderSkuDrawer(
       el("button", {
         type: "button",
         className: "btn wide",
-        text: w === "all" ? "全部" : w + "天",
+        text: w === "all" ? t("全部", "All") : t(w + "天", w + "d"),
         "aria-pressed": String(detail.window || "30") === w,
         onClick: () => onWindow && onWindow(w),
       })
@@ -361,13 +362,13 @@ export function renderSkuDrawer(
   const events = el("div", { className: "drawer-events" });
   const evs = detail.events || [];
   if (!evs.length) {
-    events.appendChild(el("div", { className: "muted", text: "暂无事件记录" }));
+    events.appendChild(el("div", { className: "muted", text: t("暂无事件记录", "No events yet") }));
   } else {
     const first = evs.find((e) => e.event_type === "first_seen") || evs[evs.length - 1];
     events.appendChild(
       el("div", {
         className: "muted",
-        text: `最近动态：${formatDateTime(first.captured_at)} ${first.event_type}（完整事件时间轴下阶段迭代）`,
+        text: `${t("最近动态", "Latest")}: ${formatDateTime(first.captured_at)} ${eventLabel(first.event_type)}${t("（完整事件时间轴下阶段迭代）", " (full event timeline comes later)")}`,
       })
     );
   }

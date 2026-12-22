@@ -1,22 +1,50 @@
 /**
  * Same-page shell: oh-topbar + Board/Admin (no iframe).
  */
-import { apiFetch } from "/web/shared/api.js";
-import { applyLocale, mountOhTopbar } from "/web/vendor/oh/topbar.js";
-import { mountBoard } from "/web/board/board.js";
-import { mountAdmin } from "/web/admin/admin.js";
+import { mountOhTopbar, readLocale } from "/web/vendor/oh/topbar.js";
+import { renderStateBanner } from "/web/shared/components/state-banner.js";
+import { fetchJsonTimeout } from "/web/shared/boot-fetch.js";
+import {
+  compactFxText,
+  formatUpdatedAt,
+  projectRows,
+  shopSubtitle,
+} from "/web/shared/topbar-time.js";
 
-// Product UI copy is Chinese-first. Clear stale en + legacy keys so view seg is 看板/管理
-// even on first open or after old cached platform-locale / news-board-ui-lang=en.
-try {
-  localStorage.removeItem("news-board-ui-lang");
-  applyLocale("zh", { notify: false });
-} catch {
+window.__ohBootReady = true;
+
+let t = (zh) => zh;
+let shopHealth = null;
+let shopChangelog = [];
+function shopDisplayName(health = shopHealth) {
+  const locale = readLocale();
+  const names = health && health.names ? health.names : {};
+  return names[locale] || (health && health.display_name) || "Ecommerce Center";
+}
+function shopChangelogOpts() {
+  return {
+    entries: shopChangelog,
+    seenKey: "oh-changelog-seen:shop-intel",
+    version: (shopChangelog[0] && (shopChangelog[0].version || shopChangelog[0].date)) || "",
+  };
+}
+let explainError = (err) => String((err && err.message) || err || "加载失败");
+
+async function loadI18n() {
   try {
-    localStorage.setItem("platform-locale", "zh");
+    const mod = await import("/web/admin/admin-i18n.js");
+    t = mod.t;
+    explainError = mod.explainError;
   } catch {
-    /* ignore */
+    /* Board boot must survive admin module failures. */
   }
+}
+
+try {
+  const locale = readLocale();
+  document.documentElement.lang = locale === "en" ? "en" : "zh-CN";
+} catch {
+  document.documentElement.lang = "zh-CN";
 }
 
 const DESKTOP_MIN = 1024;
@@ -29,7 +57,13 @@ function readView() {
 function writeView(view, projectId) {
   const sp = new URLSearchParams(location.search);
   if (view === "admin") sp.set("view", "admin");
-  else sp.delete("view");
+  else {
+    sp.delete("view");
+    sp.delete("tab");
+    sp.delete("site_q");
+    sp.delete("site_filter");
+    sp.delete("site_brand");
+  }
   if (projectId) sp.set("project_id", projectId);
   const qs = sp.toString();
   history.replaceState(null, "", qs ? `?${qs}` : location.pathname);
@@ -41,50 +75,119 @@ function applyLayout() {
   return layout;
 }
 
-async function boot() {
-  applyLayout();
-  window.addEventListener("resize", applyLayout);
+let layoutBound = false;
+let boardApi = null;
+let adminApi = null;
+let topbarApi = null;
+let displaySegRef = null;
 
-  const health = await apiFetch("health", "/api/health");
-  const projects = await apiFetch("projects", "/api/projects");
-  const list = projects.projects || [];
+function showBootState(status, message, onRetry) {
+  const viewRoot = document.getElementById("view-root");
+  viewRoot.innerHTML = "";
+  const host = document.createElement("div");
+  host.className = "admin-boot-error state-banner-host";
+  viewRoot.appendChild(host);
+  renderStateBanner(host, {
+    status,
+    message,
+    onRetry,
+    retryLabel: t("重试", "Retry"),
+  });
+}
+
+function applyShellLocale() {
+  if (displaySegRef) {
+    const nativeBtn = displaySegRef.querySelector('[data-display="native"]');
+    if (nativeBtn) nativeBtn.textContent = t("原币", "Native");
+  }
+  if (topbarApi && topbarApi.applyLabels) topbarApi.applyLabels();
+  if (topbarApi && topbarApi.setSubtitle) topbarApi.setSubtitle(shopSubtitle(readLocale()));
+  const brand = document.querySelector(".oh-topbar__brand");
+  if (brand) brand.textContent = shopDisplayName();
+  document.title = shopDisplayName();
+  if (adminApi && adminApi.applyLocale) adminApi.applyLocale();
+  else if (boardApi && boardApi.refresh) boardApi.refresh();
+}
+
+function syncUpdatedAt(iso) {
+  if (!topbarApi || !topbarApi.setUpdatedAt) return;
+  const label = formatUpdatedAt(iso, readLocale());
+  topbarApi.setUpdatedAt(label.text, label.title);
+}
+
+async function reloadProjectList(preferredId) {
+  const data = await fetchJsonTimeout("/api/projects");
+  const rows = projectRows(data.projects || []);
+  const nextId = preferredId || (rows[0] && rows[0].id) || "";
+  if (topbarApi && topbarApi.setProjects) {
+    topbarApi = topbarApi.setProjects(rows, nextId);
+  }
+  return { rows, nextId };
+}
+
+async function boot() {
+  await loadI18n();
+  if (!layoutBound) {
+    applyLayout();
+    window.addEventListener("resize", applyLayout);
+    layoutBound = true;
+  }
+
+  const viewRoot = document.getElementById("view-root");
+  const topbarRoot = document.getElementById("oh-topbar-root");
+  let view = readView();
+
+  const embeddedInPlatform = window.parent !== window;
+  topbarApi = mountOhTopbar(topbarRoot, {
+    brandText: shopDisplayName(),
+    mode: "standalone",
+    openAs: "shell",
+    view,
+    showViewSeg: !embeddedInPlatform,
+    changelog: shopChangelogOpts(),
+    navigateAdmin: false,
+    onViewChange: () => {},
+    onRefresh: () => boot(),
+    onLocaleChange: () => applyShellLocale(),
+  });
+  showBootState("loading", t("加载中…", "Loading…"));
+
+  let health;
+  let list;
+  try {
+    health = await fetchJsonTimeout("/api/health");
+    shopHealth = health;
+    try {
+      shopChangelog = (await fetchJsonTimeout("/web/changelog.json")).entries || [];
+    } catch {
+      shopChangelog = [];
+    }
+    const projects = await fetchJsonTimeout("/api/projects");
+    list = projects.projects || [];
+  } catch (e) {
+    showBootState("error", explainError(e), () => boot());
+    return;
+  }
+
   const sp = new URLSearchParams(location.search);
   let projectId =
     sp.get("project_id") || localStorage.getItem("si_project_id") || (list[0] && list[0].id) || "";
   if (projectId) localStorage.setItem("si_project_id", projectId);
-
-  const projectSelectWrap = document.createElement("label");
-  projectSelectWrap.className = "oh-topbar__pill";
-  projectSelectWrap.innerHTML = `<span>项目</span>`;
-  const sel = document.createElement("select");
-  sel.id = "project-select";
-  for (const p of list) {
-    const opt = document.createElement("option");
-    opt.value = p.id;
-    opt.textContent = p.name;
-    if (p.id === projectId) opt.selected = true;
-    sel.appendChild(opt);
-  }
-  projectSelectWrap.appendChild(sel);
+  let projectList = projectRows(list);
 
   const displaySeg = document.createElement("div");
   displaySeg.className = "oh-topbar__seg";
   displaySeg.id = "display-seg";
   displaySeg.innerHTML = `
-    <button type="button" data-display="native" aria-pressed="true">原币</button>
+    <button type="button" data-display="native" aria-pressed="true">${t("原币", "Native")}</button>
     <button type="button" data-display="base" aria-pressed="false">USD</button>
   `;
+  displaySegRef = displaySeg;
 
   const fxBadge = document.createElement("span");
   fxBadge.className = "oh-topbar__fx";
   fxBadge.id = "fx-meta";
-  fxBadge.textContent = "FX —";
-
-  let view = readView();
-  let boardApi = null;
-  let adminApi = null;
-  let topbarApi = null;
-  const viewRoot = document.getElementById("view-root");
+  fxBadge.textContent = compactFxText("USD", readLocale());
 
   async function show(next) {
     view = next;
@@ -97,33 +200,47 @@ async function boot() {
     boardApi = null;
     adminApi = null;
     if (view === "admin") {
+      const { mountAdmin } = await import("/web/admin/admin.js");
       adminApi = await mountAdmin(viewRoot, {
         projectId,
         host: "shell",
         onProjectChange: (id, created) => {
           projectId = id;
-          if (created && created.id && ![...sel.options].some((o) => o.value === created.id)) {
-            const opt = document.createElement("option");
-            opt.value = created.id;
-            opt.textContent = created.name || created.id;
-            sel.appendChild(opt);
+          const finish = () => {
+            localStorage.setItem("si_project_id", id);
+            writeView(view, projectId);
+          };
+          if (created && created.refreshProjects) {
+            reloadProjectList(id)
+              .then((result) => {
+                projectList = result.rows;
+                projectId = result.nextId || id;
+                finish();
+              })
+              .catch(() => finish());
+            return;
           }
-          sel.value = id;
-          localStorage.setItem("si_project_id", id);
-          writeView(view, projectId);
+          if (created && created.id && !projectList.some((row) => row.id === created.id)) {
+            projectList = [...projectList, { id: created.id, name: created.name || created.id }];
+            if (topbarApi && topbarApi.setProjects) topbarApi = topbarApi.setProjects(projectList, id);
+          } else if (topbarApi && topbarApi.setProjects) {
+            topbarApi = topbarApi.setProjects(projectList, id);
+          }
+          finish();
         },
       });
     } else {
+      const { mountBoard } = await import("/web/board/board.js");
       boardApi = await mountBoard(viewRoot, {
         projectId,
         host: "shell",
         display: displaySeg.querySelector('[aria-pressed="true"]')?.dataset.display || "native",
         onFxMeta: (text, meta) => {
-          topbarApi && topbarApi.setFxText(text || "汇率 —", meta);
+          topbarApi && topbarApi.setFxText(text || compactFxText("USD", readLocale()), meta);
         },
+        onUpdatedAt: (iso) => syncUpdatedAt(iso),
         onProjectChange: (id) => {
           projectId = id;
-          sel.value = id;
           localStorage.setItem("si_project_id", id);
           writeView(view, projectId);
         },
@@ -139,34 +256,52 @@ async function boot() {
     };
   });
 
-  sel.onchange = () => {
-    projectId = sel.value;
-    localStorage.setItem("si_project_id", projectId);
-    show(view);
-  };
-
-  topbarApi = mountOhTopbar(document.getElementById("oh-topbar-root"), {
-    brandText: health.display_name || "Ecommerce Center",
+  topbarApi = mountOhTopbar(topbarRoot, {
+    brandText: shopDisplayName(health),
+    subtitle: shopSubtitle(readLocale()),
     mode: "standalone",
+    openAs: "shell",
     view,
-    projectSelect: projectSelectWrap,
+    showViewSeg: window.parent === window,
+    changelog: shopChangelogOpts(),
+    projects: projectList,
+    projectId,
+    updatedAt: null,
     fxBadge,
     displaySeg,
     exportHref: projectId
       ? `/web/board/?project_id=${encodeURIComponent(projectId)}&host=export`
       : "/web/board/?host=export",
+    navigateAdmin: false,
     onViewChange: (v) => show(v),
+    onProjectChange: (id) => {
+      projectId = id;
+      localStorage.setItem("si_project_id", projectId);
+      show(view);
+    },
     onRefresh: () => {
       if (view === "admin" && adminApi && adminApi.refresh) adminApi.refresh();
       else if (boardApi && boardApi.refresh) boardApi.refresh();
     },
-    onLocaleChange: () => show(view),
+    onLocaleChange: () => applyShellLocale(),
   });
 
-  document.title = health.display_name || "Ecommerce Center";
+  document.title = shopDisplayName(health);
   await show(view);
 }
 
 boot().catch((e) => {
-  document.getElementById("view-root").textContent = String(e);
+  try {
+    mountOhTopbar(document.getElementById("oh-topbar-root"), {
+      brandText: shopDisplayName(),
+      mode: "standalone",
+      openAs: "shell",
+      view: readView(),
+      showViewSeg: window.parent === window,
+      navigateAdmin: false,
+    });
+  } catch {
+    /* ignore */
+  }
+  showBootState("error", explainError(e), () => boot());
 });

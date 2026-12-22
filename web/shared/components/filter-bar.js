@@ -1,5 +1,6 @@
 import { clear, el } from "../dom.js";
 import { iconHtml } from "/web/vendor/oh/icons.js";
+import { kpiLabel, marketCode, marketLabel, t } from "../board-i18n.js";
 
 const SKU_SORT_OPTS = [
   ["updated_at", "更新时间"],
@@ -33,42 +34,18 @@ function moreFilterCount(state) {
   return n;
 }
 
-/** Portal helpers: panel lives on document.body so filter-bar overflow cannot clip it. */
+/** Drawer helpers: overlay + reset / apply / close, never clipped by filter-bar overflow. */
 let _morePortalCleanup = null;
-
-function positionFilterMorePanel(panel, anchor) {
-  if (!panel || !anchor) return;
-  panel.hidden = false;
-  panel.style.visibility = "hidden";
-  panel.style.left = "0px";
-  panel.style.top = "0px";
-  const pw = Math.max(panel.offsetWidth || 320, 280);
-  const ph = Math.max(panel.offsetHeight || 200, 180);
-  const r = anchor.getBoundingClientRect();
-  let left = r.left;
-  let top = r.bottom + 6;
-  if (left + pw > window.innerWidth - 8) {
-    left = Math.max(8, window.innerWidth - pw - 8);
-  }
-  if (left < 8) left = 8;
-  if (top + ph > window.innerHeight - 8) {
-    top = Math.max(8, r.top - ph - 6);
-  }
-  panel.style.left = `${Math.round(left)}px`;
-  panel.style.top = `${Math.round(top)}px`;
-  panel.style.visibility = "";
-}
 
 function closeFilterMorePortal() {
   if (_morePortalCleanup) {
     _morePortalCleanup();
     _morePortalCleanup = null;
   }
+  const overlay = document.getElementById("filter-more-overlay");
+  if (overlay) overlay.remove();
   const panel = document.getElementById("filter-more-panel");
-  if (panel) {
-    panel.hidden = true;
-    panel.remove();
-  }
+  if (panel) panel.remove();
   const btn = document.getElementById("filter-more");
   if (btn) btn.setAttribute("aria-expanded", "false");
 }
@@ -78,17 +55,16 @@ function openFilterMorePortal(panel, anchor) {
     _morePortalCleanup();
     _morePortalCleanup = null;
   }
-  const stale = document.getElementById("filter-more-panel");
-  if (stale && stale !== panel) stale.remove();
+  closeFilterMorePortal();
+  const overlay = el("div", { className: "filter-more-overlay", id: "filter-more-overlay" });
+  overlay.addEventListener("click", (ev) => {
+    if (ev.target === overlay) closeFilterMorePortal();
+  });
   if (!panel.isConnected) document.body.appendChild(panel);
+  document.body.appendChild(overlay);
   panel.hidden = false;
   anchor.setAttribute("aria-expanded", "true");
-  positionFilterMorePanel(panel, anchor);
 
-  const onDoc = (ev) => {
-    if (panel.contains(ev.target) || anchor.contains(ev.target)) return;
-    closeFilterMorePortal();
-  };
   const onKey = (ev) => {
     if (ev.key === "Escape") {
       ev.preventDefault();
@@ -96,18 +72,9 @@ function openFilterMorePortal(panel, anchor) {
       anchor.focus();
     }
   };
-  const onResize = () => {
-    if (panel.hidden || !panel.isConnected) return;
-    positionFilterMorePanel(panel, anchor);
-  };
-  // next tick so the opening click does not immediately close
-  setTimeout(() => document.addEventListener("click", onDoc), 0);
   document.addEventListener("keydown", onKey);
-  window.addEventListener("resize", onResize);
   _morePortalCleanup = () => {
-    document.removeEventListener("click", onDoc);
     document.removeEventListener("keydown", onKey);
-    window.removeEventListener("resize", onResize);
   };
 }
 
@@ -120,8 +87,9 @@ function countriesForMarket(facets, market) {
     }
     return all;
   }
-  const g = groups.find((x) => x.group === market);
-  return (g?.regions || []).map((r) => ({ ...r, group: market }));
+  const code = marketCode(market);
+  const g = groups.find((x) => marketCode(x.group) === code);
+  return (g?.regions || []).map((r) => ({ ...r, group: code }));
 }
 
 export function renderFilterBar(root, { state, facets = {}, total = null, onChange, onListView } = {}) {
@@ -134,8 +102,8 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     type: "search",
     id: "filter-q",
     value: state.q || "",
-    placeholder: "搜索标题 / 变体规格 / SKU",
-    "aria-label": "搜索标题、变体规格或 SKU",
+    placeholder: t("搜索标题 / 变体规格 / SKU", "Search title / variant / SKU"),
+    "aria-label": t("搜索标题、变体规格或 SKU", "Search title, variant, or SKU"),
     onChange: (e) => onChange({ q: e.target.value, offset: 0 }),
   });
   qWrap.appendChild(q);
@@ -144,12 +112,12 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     "select",
     {
       id: "filter-market",
-      "aria-label": "市场",
+      "aria-label": t("市场", "Market"),
       onChange: (e) => {
-        const nextMarket = e.target.value;
+        const nextMarket = marketCode(e.target.value) || e.target.value;
         let nextRegion = state.region || "";
         if (nextMarket && nextRegion) {
-          const ok = countriesForMarket(facets, nextMarket).some(
+              const ok = countriesForMarket(facets, marketCode(nextMarket) || nextMarket).some(
             (r) => (r.value || "").toUpperCase() === nextRegion.toUpperCase()
           );
           if (!ok) nextRegion = "";
@@ -161,7 +129,7 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
             const siteRegion = (match.region || "").toUpperCase();
             if (nextRegion && siteRegion !== nextRegion.toUpperCase()) nextSite = "";
             else if (nextMarket && !nextRegion) {
-              const ok = countriesForMarket(facets, nextMarket).some(
+              const ok = countriesForMarket(facets, marketCode(nextMarket) || nextMarket).some(
                 (r) => (r.value || "").toUpperCase() === siteRegion
               );
               if (!ok) nextSite = "";
@@ -172,23 +140,23 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
       },
     },
     [
-      el("option", { value: "", text: "全部市场" }),
+      el("option", { value: "", text: t("全部市场", "All markets") }),
       ...(facets.markets || []).map((m) =>
         el("option", {
-          value: m.value,
-          selected: state.market === m.value,
-          text: `${m.label || m.value} (${m.count})`,
+          value: marketCode(m.value) || m.value,
+          selected: marketCode(state.market) === marketCode(m.value),
+          text: `${marketLabel(m.value)} (${m.count})`,
         })
       ),
     ]
   );
 
-  const countryOpts = countriesForMarket(facets, state.market);
+  const countryOpts = countriesForMarket(facets, marketCode(state.market) || state.market);
   const country = el(
     "select",
     {
       id: "filter-region",
-      "aria-label": "国家",
+      "aria-label": t("国家", "Country"),
       onChange: (e) => {
         const nextRegion = e.target.value;
         let nextSite = state.siteId || "";
@@ -200,7 +168,7 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
       },
     },
     [
-      el("option", { value: "", text: "全部国家" }),
+      el("option", { value: "", text: t("全部国家", "All countries") }),
       ...countryOpts.map((r) =>
         el("option", {
           value: r.value,
@@ -215,7 +183,7 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     "select",
     {
       id: "filter-brand",
-      "aria-label": "品牌",
+      "aria-label": t("品牌", "Brand"),
       onChange: (e) => {
         const nextBrand = e.target.value;
         let nextSite = state.siteId || "";
@@ -227,7 +195,7 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
       },
     },
     [
-      el("option", { value: "", text: "全部品牌" }),
+      el("option", { value: "", text: t("全部品牌", "All brands") }),
       ...(facets.brands || []).map((b) =>
         el("option", { value: b.value, selected: state.brand === b.value, text: `${b.value} (${b.count})` })
       ),
@@ -245,14 +213,14 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     "aria-expanded": "false",
     "aria-haspopup": "dialog",
     "aria-controls": "filter-more-panel",
-    text: moreN ? `更多筛选 (${moreN})` : "更多筛选",
+    text: moreN ? t(`更多筛选 (${moreN})`, `More filters (${moreN})`) : t("更多筛选", "More filters"),
   });
 
   const sitesForSelect = (facets.sites || []).filter((s) => {
     if (state.brand && (s.brand || "") !== state.brand) return false;
     if (state.region && (s.region || "").toUpperCase() !== state.region.toUpperCase()) return false;
     if (state.market && !state.region) {
-      const ok = countriesForMarket(facets, state.market).some(
+      const ok = countriesForMarket(facets, marketCode(state.market) || state.market).some(
         (r) => (r.value || "").toUpperCase() === (s.region || "").toUpperCase()
       );
       if (!ok) return false;
@@ -265,7 +233,7 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     if (!byBrand.has(b)) byBrand.set(b, []);
     byBrand.get(b).push(s);
   }
-  const siteChildren = [el("option", { value: "", text: "全部站点" })];
+  const siteChildren = [el("option", { value: "", text: t("全部站点", "All sites") })];
   for (const [b, list] of [...byBrand.entries()].sort((a, c) => a[0].localeCompare(c[0]))) {
     siteChildren.push(
       el(
@@ -283,7 +251,7 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
   }
   const site = el(
     "select",
-    { id: "filter-site", "aria-label": "站点", onChange: (e) => onChange({ siteId: e.target.value, offset: 0 }) },
+    { id: "filter-site", "aria-label": t("站点", "Site") },
     siteChildren
   );
 
@@ -291,13 +259,12 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     "select",
     {
       id: "filter-available",
-      "aria-label": "库存",
-      onChange: (e) => onChange({ available: e.target.value, offset: 0 }),
+      "aria-label": t("库存", "Stock"),
     },
     [
-      el("option", { value: "", selected: !state.available, text: "库存不限" }),
-      el("option", { value: "true", selected: state.available === "true", text: "仅可售" }),
-      el("option", { value: "false", selected: state.available === "false", text: "仅缺货" }),
+      el("option", { value: "", selected: !state.available, text: t("库存不限", "Any stock") }),
+      el("option", { value: "true", selected: state.available === "true", text: t("仅可售", "In stock only") }),
+      el("option", { value: "false", selected: state.available === "false", text: t("仅缺货", "Out of stock only") }),
     ]
   );
 
@@ -305,19 +272,12 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     "select",
     {
       id: "filter-promo",
-      "aria-label": "促销",
-      onChange: (e) => {
-        const v = e.target.value;
-        const next = { promo: v, offset: 0 };
-        if (v === "true") next.kpi = "promo";
-        else if (state.kpi === "promo") next.kpi = "";
-        onChange(next);
-      },
+      "aria-label": t("促销", "Promo"),
     },
     [
-      el("option", { value: "", selected: !state.promo, text: "促销不限" }),
-      el("option", { value: "true", selected: state.promo === "true" || state.kpi === "promo", text: "仅促销" }),
-      el("option", { value: "false", selected: state.promo === "false", text: "非促销" }),
+      el("option", { value: "", selected: !state.promo, text: t("促销不限", "Any promo") }),
+      el("option", { value: "true", selected: state.promo === "true" || state.kpi === "promo", text: t("仅促销", "Promo only") }),
+      el("option", { value: "false", selected: state.promo === "false", text: t("非促销", "Not promo") }),
     ]
   );
 
@@ -331,11 +291,7 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     "select",
     {
       id: "filter-price-band",
-      "aria-label": "USD 价格带",
-      onChange: (e) => {
-        const [min, max] = (e.target.value || "|").split("|");
-        onChange({ priceMin: min || "", priceMax: max || "", offset: 0 });
-      },
+      "aria-label": t("USD 价格带", "USD price band"),
     },
     [
       ...PRICE_PRESETS.map((p) =>
@@ -349,7 +305,7 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
         ? el("option", {
             value: `${state.priceMin || ""}|${state.priceMax || ""}`,
             selected: true,
-            text: `自定义 ${state.priceMin || "…"}–${state.priceMax || "…"}`,
+            text: t(`自定义 ${state.priceMin || "…"}–${state.priceMax || "…"}`, `Custom ${state.priceMin || "…"}–${state.priceMax || "…"}`),
           })
         : null,
     ]
@@ -359,11 +315,14 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     "select",
     {
       id: "filter-days",
-      "aria-label": "时间窗口",
-      onChange: (e) => onChange({ days: Number(e.target.value), offset: 0 }),
+      "aria-label": t("时间窗口", "Time window"),
     },
     [7, 14, 30, 90].map((d) =>
-      el("option", { value: String(d), selected: Number(state.days) === d, text: d === 7 ? "近7天" : `近${d}天` })
+      el("option", {
+        value: String(d),
+        selected: Number(state.days) === d,
+        text: d === 7 ? t("近7天", "Last 7 days") : t(`近${d}天`, `Last ${d} days`),
+      })
     )
   );
 
@@ -373,15 +332,63 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
       className: "filter-more-panel",
       id: "filter-more-panel",
       role: "dialog",
-      "aria-label": "更多筛选",
+      "aria-modal": "true",
+      "aria-label": t("更多筛选", "More filters"),
       hidden: true,
     },
     [
-      el("label", { className: "filter-more-field" }, [el("span", { text: "站点" }), site]),
-      el("label", { className: "filter-more-field" }, [el("span", { text: "库存" }), available]),
-      el("label", { className: "filter-more-field" }, [el("span", { text: "促销" }), promo]),
-      el("label", { className: "filter-more-field" }, [el("span", { text: "USD 价格带" }), priceBand]),
-      el("label", { className: "filter-more-field" }, [el("span", { text: "时间窗" }), days]),
+      el("div", { className: "filter-more-head" }, [
+        el("strong", { text: t("更多筛选", "More filters") }),
+      ]),
+      el("label", { className: "filter-more-field" }, [el("span", { text: t("站点", "Site") }), site]),
+      el("label", { className: "filter-more-field" }, [el("span", { text: t("库存", "Stock") }), available]),
+      el("label", { className: "filter-more-field" }, [el("span", { text: t("促销", "Promo") }), promo]),
+      el("label", { className: "filter-more-field" }, [el("span", { text: t("USD 价格带", "USD price band") }), priceBand]),
+      el("label", { className: "filter-more-field" }, [el("span", { text: t("时间窗", "Window") }), days]),
+      el("div", { className: "filter-more-actions" }, [
+        el("button", {
+          type: "button",
+          className: "btn wide",
+          id: "filter-more-reset",
+          text: t("重置", "Reset"),
+          onClick: () => {
+            site.value = "";
+            available.value = "";
+            promo.value = "";
+            priceBand.value = "|";
+            days.value = "7";
+          },
+        }),
+        el("button", {
+          type: "button",
+          className: "btn wide",
+          id: "filter-more-close",
+          text: t("关闭", "Close"),
+          onClick: () => closeFilterMorePortal(),
+        }),
+        el("button", {
+          type: "button",
+          className: "btn primary wide",
+          id: "filter-more-apply",
+          text: t("应用", "Apply"),
+          onClick: () => {
+            const [min, max] = (priceBand.value || "|").split("|");
+            const next = {
+              siteId: site.value,
+              available: available.value,
+              promo: promo.value,
+              priceMin: min || "",
+              priceMax: max || "",
+              days: Number(days.value) || 7,
+              offset: 0,
+            };
+            if (promo.value === "true") next.kpi = "promo";
+            else if (state.kpi === "promo") next.kpi = "";
+            closeFilterMorePortal();
+            onChange(next);
+          },
+        }),
+      ]),
     ]
   );
   moreBtn.addEventListener("click", (e) => {
@@ -397,14 +404,14 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     className: "list-view-seg oh-seg",
     id: "list-view-seg",
     role: "group",
-    "aria-label": "列表视图",
+    "aria-label": t("列表视图", "List view"),
   });
   viewSeg.append(
     el("button", {
       type: "button",
       "data-view-mode": "sku",
-      title: "SKU 视图",
-      "aria-label": "SKU 视图",
+      title: t("SKU 视图", "SKU view"),
+      "aria-label": t("SKU 视图", "SKU view"),
       "aria-pressed": listView === "sku",
       text: "SKU",
       onClick: () => onListView && onListView("sku"),
@@ -412,10 +419,10 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
     el("button", {
       type: "button",
       "data-view-mode": "product",
-      title: "按产品聚合",
-      "aria-label": "按产品聚合",
+      title: t("按产品聚合", "Group by product"),
+      "aria-label": t("按产品聚合", "Group by product"),
       "aria-pressed": listView === "product",
-      text: "聚合",
+      text: t("聚合", "Grouped"),
       onClick: () => onListView && onListView("product"),
     })
   );
@@ -429,7 +436,7 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
       "aria-label": "排序字段",
       onChange: (e) => onChange({ sort: e.target.value, offset: 0 }),
     },
-    sortOpts.map(([v, t]) => el("option", { value: v, selected: state.sort === v, text: t }))
+    sortOpts.map(([v, label]) => el("option", { value: v, selected: state.sort === v, text: label }))
   );
   const order = el(
     "select",
@@ -440,14 +447,14 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
       onChange: (e) => onChange({ order: e.target.value, offset: 0 }),
     },
     [
-      el("option", { value: "desc", selected: state.order === "desc", text: "降序" }),
-      el("option", { value: "asc", selected: state.order === "asc", text: "升序" }),
+      el("option", { value: "desc", selected: state.order === "desc", text: t("降序", "Descending") }),
+      el("option", { value: "asc", selected: state.order === "asc", text: t("升序", "Ascending") }),
     ]
   );
 
   const hit =
     total != null
-      ? el("span", { className: "filter-hit muted", id: "filter-hit", text: `匹配 ${total} 条` })
+      ? el("span", { className: "filter-hit muted", id: "filter-hit", text: t(`匹配 ${total} 条`, `${total} matches`) })
       : null;
 
   bar.append(
@@ -464,30 +471,30 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
   root.appendChild(bar);
 
   const chips = [];
-  if (state.q) chips.push(["关键词", state.q, { q: "" }]);
-  if (state.market) chips.push(["市场", state.market, { market: "", region: "", siteId: "" }]);
+  if (state.q) chips.push([t("关键词", "Keyword"), state.q, { q: "" }]);
+  if (state.market) chips.push([t("市场", "Market"), marketLabel(state.market), { market: "", region: "", siteId: "" }]);
   if (state.region) {
     const lab = countryOpts.find((r) => r.value === state.region);
-    chips.push(["国家", lab?.label || state.region, { region: "", siteId: "" }]);
+    chips.push([t("国家", "Country"), lab?.label || state.region, { region: "", siteId: "" }]);
   }
-  if (state.brand) chips.push(["品牌", state.brand, { brand: "", siteId: "" }]);
+  if (state.brand) chips.push([t("品牌", "Brand"), state.brand, { brand: "", siteId: "" }]);
   if (state.siteId) {
     const lab = (facets.sites || []).find((s) => s.value === state.siteId);
-    chips.push(["站点", lab?.label || state.siteId, { siteId: "" }]);
+    chips.push([t("站点", "Site"), lab?.label || state.siteId, { siteId: "" }]);
   }
-  if (state.available === "true") chips.push(["库存", "仅可售", { available: "" }]);
-  if (state.available === "false") chips.push(["库存", "仅缺货", { available: "" }]);
-  if (state.promo === "true" || state.kpi === "promo") chips.push(["促销", "仅促销", { promo: "", kpi: "" }]);
-  if (state.promo === "false") chips.push(["促销", "非促销", { promo: "" }]);
+  if (state.available === "true") chips.push([t("库存", "Stock"), t("仅可售", "In stock only"), { available: "" }]);
+  if (state.available === "false") chips.push([t("库存", "Stock"), t("仅缺货", "Out of stock only"), { available: "" }]);
+  if (state.promo === "true" || state.kpi === "promo") chips.push([t("促销", "Promo"), t("仅促销", "Promo only"), { promo: "", kpi: "" }]);
+  if (state.promo === "false") chips.push([t("促销", "Promo"), t("非促销", "Not promo"), { promo: "" }]);
   if (state.priceMin || state.priceMax) {
     chips.push([
-      "价格带",
+      t("价格带", "Price band"),
       `$${state.priceMin || "0"}–${state.priceMax || "+"}`,
       { priceMin: "", priceMax: "" },
     ]);
   }
-  if (state.days && Number(state.days) !== 7) chips.push(["时间窗", `近${state.days}天`, { days: 7 }]);
-  if (state.kpi && state.kpi !== "promo") chips.push(["KPI", state.kpi, { kpi: "" }]);
+  if (state.days && Number(state.days) !== 7) chips.push([t("时间窗", "Window"), t(`近${state.days}天`, `Last ${state.days} days`), { days: 7 }]);
+  if (state.kpi && state.kpi !== "promo") chips.push([t("指标", "KPI"), kpiLabel(state.kpi), { kpi: "" }]);
 
   const chipHost = el("div", {
     className: "filter-chips",
@@ -510,7 +517,7 @@ export function renderFilterBar(root, { state, facets = {}, total = null, onChan
         type: "button",
         className: "btn wide",
         id: "filter-clear",
-        text: "清空筛选",
+        text: t("清空筛选", "Clear filters"),
         onClick: () =>
           onChange({
             q: "",

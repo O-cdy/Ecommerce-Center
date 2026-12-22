@@ -7,9 +7,15 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any
 
-BASE = "http://127.0.0.1:8767"
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from app.paths import shop_base_url
+
+BASE = shop_base_url()
 PROJECT = "ess"
 SITES = [
     {"brand": "Jackery", "base_url": "https://de.jackery.com", "region": "DE", "form": "子域名"},

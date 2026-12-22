@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Idempotent ess 49-site onboard via API. Default dry-run; --apply-prod writes.
 
+历史 49 站脚本，不是运行真源。运行清单以 SQLite `sites` 表为准。
+禁止把现网新增站点补进本文件的硬编码列表。冷启动请用声明式 seed / 导入 API。
+
 Protects existing probe_status=pass sites: probe job only for new / non-pass
 unless --reprobe-all.
 """
@@ -18,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app.paths import shop_base_url
 from discovery.root_domain import classify_site_url, normalize_base_url
 
 ESS_SITES: list[tuple[str, str]] = [
@@ -114,8 +118,10 @@ def wait_job(base: str, job_id: str, timeout: float = 3600.0) -> dict:
 
 
 def main() -> int:
-    p = argparse.ArgumentParser()
-    p.add_argument("--base", default="http://127.0.0.1:8767")
+    p = argparse.ArgumentParser(
+        description="历史 49 站脚本，不是运行清单来源。运行清单以 SQLite sites 表为准。"
+    )
+    p.add_argument("--base", default=shop_base_url())
     p.add_argument("--project", default="ess")
     p.add_argument("--apply-prod", action="store_true", help="Write to the running server DB")
     p.add_argument("--reprobe-all", action="store_true", help="Probe all sites including existing pass")

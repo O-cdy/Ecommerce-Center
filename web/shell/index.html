@@ -15,6 +15,8 @@
     })();
   </script>
   <link rel="stylesheet" href="/web/vendor/oh/tokens.css" />
+  <link rel="stylesheet" href="/web/vendor/oh/layout.css" />
+  <link rel="stylesheet" href="/web/vendor/oh/primitives.css" />
   <link rel="stylesheet" href="/web/vendor/oh/topbar.css" />
   <link rel="stylesheet" href="/web/shared/tokens.css" />
   <link rel="stylesheet" href="/web/shared/chrome.css" />
@@ -22,6 +24,41 @@
 <body class="si-shell-page" data-layout="viewport-fit">
   <div id="oh-topbar-root"></div>
   <div id="view-root" class="si-view-root"></div>
+  <script>
+    (function () {
+      function showBootFail(message) {
+        if (window.__ohBootReady) return;
+        var root = document.getElementById("view-root");
+        if (!root || root.childNodes.length || document.getElementById("oh-boot-error")) return;
+        var bar = document.createElement("div");
+        bar.id = "oh-boot-error";
+        bar.setAttribute("role", "alert");
+        bar.style.cssText = "margin:16px;padding:12px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;color:#1c2430;";
+        var text = document.createElement("p");
+        text.textContent = message;
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "强制刷新";
+        btn.onclick = function () {
+          var url = new URL(location.href);
+          url.searchParams.set("_r", String(Date.now()));
+          location.replace(url.toString());
+        };
+        bar.appendChild(text);
+        bar.appendChild(btn);
+        root.appendChild(bar);
+      }
+      window.addEventListener("error", function (event) {
+        var target = event && event.target;
+        if (target && target.tagName === "SCRIPT") {
+          showBootFail("页面脚本未能加载。请强制刷新后再试。");
+        }
+      }, true);
+      setTimeout(function () {
+        if (!window.__ohBootReady) showBootFail("页面启动超时。请强制刷新后再试。");
+      }, 4000);
+    })();
+  </script>
   <script type="module" src="/web/shell/app.js"></script>
 </body>
 </html>

@@ -66,12 +66,24 @@
     text-decoration: none;
   }
   .btn.primary { background: #2563eb; color: #fff; border-color: transparent; }
-  #panel[hidden] { display: none !important; }
+  #panel {
+    opacity: 0;
+    visibility: hidden;
+    animation: si-panel-reveal 0s linear 350ms forwards;
+  }
+  #panel.is-shown {
+    opacity: 1;
+    visibility: visible;
+    animation: none;
+  }
+  @keyframes si-panel-reveal {
+    to { opacity: 1; visibility: visible; }
+  }
 </style>
 </head>
 <body>
 <main>
-  <div class="card" id="panel" hidden>
+  <div class="card" id="panel">
     <h1>__DISPLAY_NAME__</h1>
     <p class="status bad" id="status">正在连接本机服务…</p>
     <p class="muted" id="detail">探测 <code id="health-url" style="display:inline;padding:2px 6px"></code></p>
@@ -84,17 +96,20 @@
     <p class="muted" style="margin-top:12px" id="auto">将在数秒后自动重试。</p>
   </div>
 </main>
+<script src="../../.oharness/runtime.js" onerror="this.remove()"></script>
 <script>
 (function () {
-  var DEFAULT_PORT = 8767;
   var params = new URLSearchParams(location.search);
   var portRaw = params.get("port");
-  var port = DEFAULT_PORT;
+  var port = 0;
+  var runtimePort = window.__OH_RUNTIME__ && window.__OH_RUNTIME__["shop-intel"] && window.__OH_RUNTIME__["shop-intel"].port;
   if (portRaw != null && portRaw !== "") {
     var n = Number(portRaw);
     if (Number.isInteger(n) && n >= 1 && n <= 65535) port = n;
+  } else if (Number.isInteger(runtimePort) && runtimePort >= 1 && runtimePort <= 65535) {
+    port = runtimePort;
   }
-  var base = "http://127.0.0.1:" + port;
+  var base = port ? ("http://127.0.0.1:" + port) : "";
   var healthUrl = base + "/api/health";
   var qs = location.search || "";
   var target = base + "/" + (qs ? qs : "");
@@ -115,6 +130,7 @@
   }
 
   function showDegraded(msg) {
+    panel.classList.add("is-shown");
     panel.hidden = false;
     statusEl.className = "status bad";
     statusEl.textContent = msg || "本机服务未就绪";
@@ -123,6 +139,10 @@
   }
 
   function probe() {
+    if (!port) {
+      showDegraded("未读到本机 runtime 端口");
+      return;
+    }
     var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     var to = setTimeout(function () { if (ctrl) ctrl.abort(); }, 1500);
     var opts = { mode: "no-cors", cache: "no-store" };

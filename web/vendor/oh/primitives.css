@@ -1,13 +1,14 @@
 /* Lightweight shared primitives for product chrome / admin */
 
 .oh-card {
-  background: var(--card);
-  border: 1px solid var(--line);
+  background: var(--oh-card, var(--card));
+  border: 1px solid var(--oh-line, var(--line));
   border-radius: 12px;
   padding: 12px;
   box-shadow: none;
 }
 
+.oh-segmented,
 .oh-seg,
 .oh-density-seg {
   display: inline-flex;
@@ -127,3 +128,45 @@
 }
 
 html[data-theme="dark"] .oh-btn.primary { color: #0f141b; }
+
+.oh-progress-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  background: transparent;
+}
+.oh-progress-bar[hidden] { display: none; }
+.oh-progress-bar::after {
+  content: "";
+  display: block;
+  height: 2px;
+  width: 40%;
+  background: var(--oh-accent, var(--accent));
+  animation: oh-progress-slide 0.9s linear infinite;
+}
+@keyframes oh-progress-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(350%); }
+}
+
+.oh-skeleton {
+  display: block;
+  min-height: 48px;
+  border-radius: 8px;
+  background: linear-gradient(
+    90deg,
+    var(--oh-chip, var(--chip)) 0%,
+    var(--oh-card, var(--card)) 45%,
+    var(--oh-chip, var(--chip)) 90%
+  );
+  background-size: 200% 100%;
+  animation: oh-skeleton-shine 1.2s ease-in-out infinite;
+}
+@keyframes oh-skeleton-shine {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}

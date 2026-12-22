@@ -4,6 +4,8 @@ import gzip
 import json
 import time
 import zlib
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
@@ -34,9 +36,42 @@ def _maybe_decompress(raw: bytes) -> bytes:
 
 
 class RateLimited(Exception):
-    def __init__(self, url: str, message: str = "HTTP 429"):
+    def __init__(
+        self,
+        url: str,
+        message: str = "HTTP 429",
+        *,
+        retry_after_s: float | None = None,
+        status: int = 429,
+    ):
         super().__init__(message)
         self.url = url
+        self.retry_after_s = retry_after_s
+        self.status = status
+
+
+def parse_retry_after(value: str | None, *, now: datetime | None = None) -> float | None:
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    try:
+        seconds = float(raw)
+        if seconds < 0:
+            return None
+        return seconds
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(raw)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        current = now or datetime.now(timezone.utc)
+        delta = (when - current).total_seconds()
+        if delta < 0:
+            return 0.0
+        return delta
+    except Exception:
+        return None
 
 
 class FetchError(Exception):
@@ -70,7 +105,17 @@ def fetch_bytes(
                 return resp.status, raw, ctype
         except HTTPError as e:
             if e.code == 429:
-                raise RateLimited(url, "HTTP 429 (circuit break, no retry)") from e
+                retry_after = None
+                try:
+                    retry_after = parse_retry_after(e.headers.get("Retry-After") if e.headers else None)
+                except Exception:
+                    retry_after = None
+                raise RateLimited(
+                    url,
+                    "HTTP 429",
+                    retry_after_s=retry_after,
+                    status=429,
+                ) from e
             if 500 <= e.code < 600 and attempt < max_retries_5xx:
                 time.sleep(min(2 ** attempt, 8))
                 last_err = e

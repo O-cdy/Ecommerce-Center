@@ -9,7 +9,7 @@ from models import CollectJob
 
 def test_429_stops_site_with_error(tmp_path, monkeypatch):
     def boom(url: str):
-        raise RateLimited(url, "HTTP 429 (circuit break, no retry)")
+        raise RateLimited(url, "HTTP 429", retry_after_s=12, status=429)
 
     monkeypatch.setattr(stream_mod, "fetch_json", boom)
     # first endpoint selection also uses fetch_json — will fail immediately

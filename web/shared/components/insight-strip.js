@@ -1,8 +1,10 @@
 import { clear, el } from "../dom.js";
+import { eventCode, eventLabel, t } from "../board-i18n.js";
 
 function weight(e) {
-  if (e.event_type === "降价") return 3;
-  if (e.event_type === "涨价") return 2;
+  const code = eventCode(e.event_type);
+  if (code === "price_down") return 3;
+  if (code === "price_up") return 2;
   return 1;
 }
 
@@ -13,7 +15,7 @@ function ensurePopoverNode() {
     id: "insight-popover",
     className: "insight-popover",
     role: "dialog",
-    "aria-label": "异动",
+    "aria-label": t("异动", "Changes"),
     hidden: true,
   });
   document.body.appendChild(pop);
@@ -49,7 +51,7 @@ export function ensureInsightPopover({
       type: "button",
       className: "icon-btn",
       id: "insight-close",
-      "aria-label": "关闭",
+      "aria-label": t("关闭", "Close"),
       text: "×",
       onClick: () => onToggle && onToggle(false),
     }),
@@ -57,7 +59,7 @@ export function ensureInsightPopover({
   pop.appendChild(head);
 
   if (!total) {
-    pop.appendChild(el("div", { className: "muted insight-empty", text: "暂无异动" }));
+    pop.appendChild(el("div", { className: "muted insight-empty", text: t("暂无异动", "No changes") }));
   } else {
     const list = el("ul", { className: "insight-list" });
     for (const e of show) {
@@ -66,7 +68,7 @@ export function ensureInsightPopover({
           el("button", {
             type: "button",
             className: "linkish",
-            text: `${e.event_type || ""} · ${e.brand || ""} · ${e.title || e.variant_id || ""}`,
+            text: `${eventLabel(e.event_type)} · ${e.brand || ""} · ${e.title || e.variant_id || ""}`,
             onClick: () => e.variant_id && onOpenVariant && onOpenVariant(e.variant_id),
           }),
         ])
@@ -76,7 +78,7 @@ export function ensureInsightPopover({
     pop.appendChild(
       el("div", {
         className: "muted insight-foot",
-        text: `展示前 ${show.length} 条 / 共 ${total} 条`,
+        text: t(`展示前 ${show.length} 条 / 共 ${total} 条`, `Showing ${show.length} of ${total}`),
       })
     );
   }

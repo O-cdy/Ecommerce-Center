@@ -44,6 +44,8 @@ class PageBatch:
     facts: list[VariantPriceFact] = field(default_factory=list)
     raw_payload_path: str | None = None
     error_message: str | None = None
+    http_status: int | None = None
+    retry_after_s: float | None = None
 
 
 @dataclass

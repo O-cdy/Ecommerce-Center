@@ -40,11 +40,12 @@ def test_normalized_keeps_regions():
 
 
 def test_region_group_label():
-    assert region_group_label("US") == "北美"
-    assert region_group_label("DE") == "欧洲"
-    assert region_group_label("IE") == "欧洲"
-    assert region_group_label("JP") == "亚太"
-    assert region_group_label("ZZ") == "其他"
+    assert region_group_label("US") == "na"
+    assert region_group_label("DE") == "eu"
+    assert region_group_label("IE") == "eu"
+    assert region_group_label("BE") == "eu"
+    assert region_group_label("JP") == "apac"
+    assert region_group_label("ZZ") == "other"
 
 
 def _seed(tmp_path):
@@ -124,7 +125,7 @@ def test_region_filters_skus_and_facets(tmp_path):
     all_ov = svc.overview("p1", QueryFilter(days=7))
     assert "regions" in all_ov["facets"]
     groups = {g["group"] for g in all_ov["facets"]["regions"]}
-    assert "北美" in groups or "欧洲" in groups
+    assert "na" in groups or "eu" in groups
 
     us = svc.skus("p1", QueryFilter(days=7, regions=["US"]))
     assert us["total"] >= 1

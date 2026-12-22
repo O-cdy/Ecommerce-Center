@@ -1,4 +1,32 @@
 /** Query string ↔ board state. */
+import { pick, readQuery, writeQuery } from "./query-state.js";
+import { marketCode } from "./board-i18n.js";
+
+export const BOARD_QUERY_KEYS = [
+  "project_id",
+  "days",
+  "brand",
+  "site_id",
+  "region",
+  "market",
+  "q",
+  "promo",
+  "available",
+  "ever_available",
+  "price_min",
+  "price_max",
+  "kpi",
+  "sort",
+  "order",
+  "limit",
+  "offset",
+  "display",
+  "variant_id",
+  "insight",
+  "host",
+  "layout",
+  "view_mode",
+];
 
 /** Map sort across SKU ↔ product aggregate views.
  * price↔price_min, discount↔discount_max; delta / variant_count → updated_at when unsupported.
@@ -21,7 +49,8 @@ export function mapSortForView(sort, listView) {
 }
 
 export function readState(search = location.search) {
-  const sp = new URLSearchParams(search);
+  const sp = readQuery(search);
+  void pick;
   let listView = sp.get("view_mode") || "sku";
   if (listView !== "product") listView = "sku";
   const rawSort = sp.get("sort") || "updated_at";
@@ -31,7 +60,7 @@ export function readState(search = location.search) {
     brand: sp.get("brand") || "",
     siteId: sp.get("site_id") || "",
     region: sp.get("region") || "",
-    market: sp.get("market") || "",
+    market: marketCode(sp.get("market") || "") || "",
     q: sp.get("q") || "",
     promo: sp.get("promo") || "",
     available: sp.get("available") || "",
@@ -123,6 +152,7 @@ export function writeState(st, { replace = true, preserve = [] } = {}) {
   if (replace) history.replaceState(null, "", url);
   else history.pushState(null, "", url);
   if (st.projectId) localStorage.setItem("si_project_id", st.projectId);
+  void writeQuery;
 }
 
 export function overviewQuery(st) {

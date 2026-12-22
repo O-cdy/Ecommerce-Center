@@ -75,12 +75,25 @@ def main():
     display_name = display_name.strip()
     if record.get("name") != display_name:
         fail("product.json name must match manifest display_name")
+    names = manifest.get("names")
+    if not isinstance(names, dict) or not str(names.get("zh") or "").strip() or not str(names.get("en") or "").strip():
+        fail("manifest names.zh and names.en are required")
+    record_names = record.get("names") if isinstance(record.get("names"), dict) else {}
+    if record_names.get("zh") != names.get("zh") or record_names.get("en") != names.get("en"):
+        fail("product.json names must match manifest names")
+    changelog = ROOT / "CHANGELOG.md"
+    if not changelog.is_file() or not changelog.read_text(encoding="utf-8").strip():
+        fail("CHANGELOG.md is missing or empty")
 
     template = (ROOT / "entry.template.html").read_text(encoding="utf-8")
     if "__DISPLAY_NAME__" not in template:
         fail("entry template lost its display name placeholder")
     if display_name in template:
         fail("entry template hardcodes the display name")
+    if "si-panel-reveal" not in template or "350ms" not in template:
+        fail("entry template lost the 350ms panel reveal")
+    if "#panel[hidden]" in template:
+        fail("entry template rolled back to #panel[hidden]")
 
     entry = record["entry"]
     if not isinstance(entry, str) or not entry:
@@ -101,6 +114,10 @@ def main():
     loads = network_loads(page)
     if loads:
         fail("page loads from the network: " + loads[0])
+    if "si-panel-reveal" not in page or "350ms" not in page:
+        fail("entry page lost the 350ms panel reveal")
+    if "#panel[hidden]" in page:
+        fail("entry page rolled back to #panel[hidden]")
     print("shop-intel ok")
 
 

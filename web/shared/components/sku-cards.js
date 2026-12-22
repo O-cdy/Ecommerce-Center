@@ -1,5 +1,6 @@
 import { clear, el } from "../dom.js";
 import { formatDeltaPct, formatDiscount, formatMoney } from "../format.js";
+import { availLabel, t } from "../board-i18n.js";
 
 export function renderSkuCards(
   root,
@@ -10,7 +11,7 @@ export function renderSkuCards(
 
   if (listView === "product") {
     if (!products.length) {
-      root.appendChild(el("div", { className: "muted", text: "无数据" }));
+      root.appendChild(el("div", { className: "muted", text: t("无数据", "No data") }));
       return;
     }
     for (const p of products) {
@@ -21,9 +22,10 @@ export function renderSkuCards(
       const sub = [
         p.region || "",
         p.brand || "",
-        `${p.variant_count || 0} 规格`,
-        `${p.available_count || 0} 可售`,
+        t(`${p.variant_count || 0} 规格`, `${p.variant_count || 0} variants`),
+        t(`${p.available_count || 0} 可售`, `${p.available_count || 0} in stock`),
         p.sample_sku || "",
+        p.stale ? t("非今日", "Not today") : "",
       ]
         .filter(Boolean)
         .join(" · ");
@@ -53,7 +55,7 @@ export function renderSkuCards(
   }
 
   if (!skus.length) {
-    root.appendChild(el("div", { className: "muted", text: "无数据" }));
+    root.appendChild(el("div", { className: "muted", text: t("无数据", "No data") }));
     return;
   }
   for (const s of skus) {
@@ -62,7 +64,7 @@ export function renderSkuCards(
     const site = [s.region, s.brand].filter(Boolean).join(" · ") || s.site_id || "";
     const disc = s.is_valid_promo ? formatDiscount(s.discount_rate) : "";
     const pct = formatDeltaPct(s.price, s.prev_price);
-    const sub = [site, s.sku || "", s.available ? "可售" : "缺货", disc ? `折扣 ${disc}` : "", pct !== "—" ? `变幅 ${pct}` : ""]
+    const sub = [site, s.sku || "", availLabel(s.available), disc ? t(`折扣 ${disc}`, `Discount ${disc}`) : "", pct !== "—" ? t(`变幅 ${pct}`, `Change ${pct}`) : "", s.stale ? t("非今日", "Not today") : ""]
       .filter(Boolean)
       .join(" · ");
     root.appendChild(

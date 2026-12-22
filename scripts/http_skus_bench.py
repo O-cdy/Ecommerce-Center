@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only HTTP latency check against a running shop-intel (default :8767).
+"""Read-only HTTP latency check against a running shop-intel (runtime port, default :8768).
 
 Hard gate: all 12 paths P95 <= 250ms. Does not drop max samples. Does not write the DB.
 """
@@ -11,6 +11,12 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from app.paths import shop_base_url
 
 
 PATHS = [
@@ -46,7 +52,7 @@ def hit(url: str) -> float:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default="http://127.0.0.1:8767")
+    ap.add_argument("--base", default=shop_base_url())
     ap.add_argument("--project", default="ess")
     ap.add_argument("--rounds", type=int, default=9)
     ap.add_argument("--limit-ms", type=float, default=250.0)

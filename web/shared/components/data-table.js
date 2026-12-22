@@ -2,11 +2,12 @@ import { clear, el } from "../dom.js";
 import { formatDateTime, formatDiscount, formatDelta, formatDeltaPct, formatMoney } from "../format.js";
 import { anomalyBadgeText } from "../anomaly.js";
 import { iconHtml } from "/web/vendor/oh/icons.js";
+import { availLabel, colLabel, t } from "../board-i18n.js";
 
 function showCopyToast(msg) {
-  let t = document.getElementById("si-toast");
+  let t = document.getElementById("oh-toast") || document.getElementById("si-toast");
   if (!t) {
-    t = el("div", { id: "si-toast", className: "si-toast", hidden: true });
+    t = el("div", { id: "oh-toast", className: "oh-toast si-toast", hidden: true });
     document.body.appendChild(t);
   }
   t.textContent = msg;
@@ -76,6 +77,14 @@ export function formatDiscountRange(min, max) {
   return `${a}–${b}%`;
 }
 
+function capturedCell(row) {
+  const kids = [el("div", { className: "captured-time", text: formatDateTime(row.captured_at) })];
+  if (row && row.stale) {
+    kids.push(el("span", { className: "pill warn stale-badge", text: t("非今日", "Not today") }));
+  }
+  return el("td", { className: "col-captured" }, kids);
+}
+
 function titleCell(s) {
   const title = s.product_title || s.title || s.handle || "—";
   const label = s.variant_label || "";
@@ -137,14 +146,14 @@ export function renderDataTable(
 
   if (listView === "product") {
     const heads = [
-      ["产品", null, "col-title"],
-      ["SKU / 规格", "variant_count", "col-sku"],
-      ["品牌", null, "col-brand"],
-      ["站点", null, "col-site"],
-      ["价格", "price_min", "col-price"],
-      ["折扣", "discount_max", "col-discount"],
-      ["状态", null, "col-avail"],
-      ["采集", "updated_at", "col-captured"],
+      [colLabel("product"), null, "col-title"],
+      [colLabel("sku"), "variant_count", "col-sku"],
+      [colLabel("brand"), null, "col-brand"],
+      [colLabel("site"), null, "col-site"],
+      [colLabel("price"), "price_min", "col-price"],
+      [colLabel("discount"), "discount_max", "col-discount"],
+      [colLabel("avail"), null, "col-avail"],
+      [colLabel("captured"), "updated_at", "col-captured"],
     ];
     const colgroup = el(
       "colgroup",
@@ -158,7 +167,7 @@ export function renderDataTable(
     );
     const tbody = el("tbody", {});
     if (!products.length) {
-      tbody.appendChild(el("tr", {}, [el("td", { colSpan: "8", className: "muted", text: "无数据" })]));
+      tbody.appendChild(el("tr", {}, [el("td", { colSpan: "8", className: "muted", text: t("无数据", "No data") })]));
     } else {
       for (const p of products) {
         const vc = Number(p.variant_count || 0);
@@ -173,13 +182,13 @@ export function renderDataTable(
         const oosN = Number(p.oos_count || 0);
         let status;
         if (vc <= 1) {
-          status = availN > 0 ? "● 可售" : "● 缺货";
+          status = `● ${availLabel(availN > 0)}`;
         } else if (oosN <= 0) {
-          status = `全可售 (${vc})`;
+          status = t(`全可售 (${vc})`, `All in stock (${vc})`);
         } else if (availN <= 0) {
-          status = `全缺货 (${vc})`;
+          status = t(`全缺货 (${vc})`, `All out of stock (${vc})`);
         } else {
-          status = `${availN}/${vc} 可售`;
+          status = t(`${availN}/${vc} 可售`, `${availN}/${vc} in stock`);
         }
         const skuSpec =
           vc <= 1 ? p.sample_sku || "—" : `${vc} SKUs`;
@@ -248,7 +257,7 @@ export function renderDataTable(
               el("td", { className: "col-price" }, [el("div", { className: "price-main", text: price })]),
               el("td", { className: "col-discount", text: disc }),
               el("td", { className: "col-avail", text: status }),
-              el("td", { className: "col-captured", text: formatDateTime(p.captured_at) }),
+              capturedCell(p),
             ]
           )
         );
@@ -296,15 +305,15 @@ export function renderDataTable(
 
   // --- SKU flat ---
   const heads = [
-    ["产品", null, "col-title"],
+    [colLabel("product"), null, "col-title"],
     ["SKU", null, "col-sku"],
-    ["品牌", null, "col-brand"],
-    ["站点", null, "col-site"],
-    ["价格", "price", "col-price"],
-    ["日变幅", "delta", "col-delta"],
-    ["折扣", "discount", "col-discount"],
-    ["状态", null, "col-avail"],
-    ["采集", "updated_at", "col-captured"],
+    [colLabel("brand"), null, "col-brand"],
+    [colLabel("site"), null, "col-site"],
+    [colLabel("price"), "price", "col-price"],
+    [colLabel("delta"), "delta", "col-delta"],
+    [colLabel("discount"), "discount", "col-discount"],
+    [colLabel("avail"), null, "col-avail"],
+    [colLabel("captured"), "updated_at", "col-captured"],
   ];
   const colgroup = el(
     "colgroup",
@@ -320,7 +329,7 @@ export function renderDataTable(
 
   const tbody = el("tbody", {});
   if (!skus.length) {
-    tbody.appendChild(el("tr", {}, [el("td", { colSpan: "9", className: "muted", text: "无数据" })]));
+    tbody.appendChild(el("tr", {}, [el("td", { colSpan: "9", className: "muted", text: t("无数据", "No data") })]));
   } else {
     for (const s of skus) {
       tbody.appendChild(renderSkuFlatRow(s, display, fxBase, onOpen));
@@ -398,9 +407,9 @@ function renderSkuFlatRow(s, display, fxBase, onOpen) {
       el("td", { className: "col-discount", text: s.is_valid_promo ? formatDiscount(s.discount_rate) : "—" }),
       el("td", { className: "col-avail" }, [
         el("span", { className: "status-dot " + (avail ? "ok" : "muted"), "aria-hidden": "true" }),
-        el("span", { text: avail ? "可售" : "缺货" }),
+        el("span", { text: availLabel(avail) }),
       ]),
-      el("td", { className: "col-captured", text: formatDateTime(s.captured_at) }),
+      capturedCell(s),
     ]
   );
 }
@@ -464,9 +473,9 @@ function renderSkuChildRow(s, display, fxBase, onOpen) {
           className: "status-dot " + (s.available ? "ok" : "muted"),
           "aria-hidden": "true",
         }),
-        el("span", { text: s.available ? "可售" : "缺货" }),
+        el("span", { text: availLabel(s.available) }),
       ]),
-      el("td", { className: "col-captured", text: formatDateTime(s.captured_at) }),
+      capturedCell(s),
     ]
   );
 }

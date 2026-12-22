@@ -22,7 +22,7 @@ OH_ROOT = ROOT.parents[1]
 sys.path.insert(0, str(ROOT))
 
 PROD_DB = ROOT / "data" / "shop_intel.sqlite3"
-EXPECTED_PROD_SHA = "52364be609899764706528843ce804b1dc250460d29d1f7fc0d0089aeb6b9905"
+EXPECTED_PROD_SHA = "376b0976fc637cb9eb03741742510391bb5544cd34f9618f7724de1b2b6aae8b"
 ARTIFACTS = ROOT / "data" / "accept-artifacts"
 DT_RE = re.compile(r"^\d{2}-\d{2} \d{2}:\d{2}$")
 
@@ -94,7 +94,7 @@ def main() -> int:
     env = os.environ.copy()
     env["SHOP_INTEL_DB_PATH"] = str(db_path)
     env["SHOP_INTEL_RAW_DIR"] = str(raw_dir)
-    # Ambient shell may have DISABLE_WORKER=1 (8767 runtime copy); fixture accept must collect.
+    # Ambient shell may have DISABLE_WORKER=1; fixture accept must collect.
     env.pop("SHOP_INTEL_DISABLE_WORKER", None)
 
     from scripts.fixture_shop_server import start_server
@@ -143,14 +143,24 @@ def main() -> int:
                 expect(page.locator("#board-frame")).to_have_count(0)
                 page.wait_for_function(
                     """() => {
-                      const sel = document.getElementById('project-select');
+                      const sel = document.getElementById('oh-project-select');
+                      const badge = document.getElementById('oh-project-badge');
                       const kpi = document.getElementById('kpi-strip');
-                      return !!(sel && sel.options && sel.options.length > 0 && kpi && kpi.children.length);
+                      const hasProject = !!(badge || (sel && sel.options && sel.options.length > 0));
+                      return !!(hasProject && kpi && kpi.children.length);
                     }""",
                     timeout=45000,
                 )
                 if pid:
-                    page.select_option("#project-select", pid)
+                    page.evaluate(
+                        """(pid) => {
+                          const sel = document.getElementById('oh-project-select');
+                          if (!sel) return;
+                          sel.value = pid;
+                          sel.dispatchEvent(new Event('change', { bubbles: true }));
+                        }""",
+                        pid,
+                    )
                     page.wait_for_function(
                         """() => {
                           const info = document.getElementById('page-info');
@@ -198,30 +208,43 @@ def main() -> int:
                 timeout=30000,
             )
             page.locator('button[data-tab="projects"]').click()
+            page.get_by_role("button", name="新建项目").click()
+            expect(page.locator("#np-name")).to_be_visible()
+            page.locator(".np-advanced summary").click()
             expect(page.locator("#np-id")).to_be_visible()
             page.fill("#np-id", args.project)
             page.fill("#np-name", "验收UI")
             page.get_by_role("button", name="创建").click()
-            expect(page.locator("#project-select")).to_have_value(args.project)
+            expect(page.locator("#oh-project-select, #oh-project-badge")).to_be_visible()
+            page.wait_for_function(
+                """(pid) => {
+                  const sel = document.getElementById('oh-project-select');
+                  const badge = document.getElementById('oh-project-badge');
+                  if (sel) return sel.value === pid;
+                  return !!(badge && badge.textContent);
+                }""",
+                args.project,
+                timeout=15000,
+            )
 
             page.locator('button[data-tab="sites"]').click()
             expect(page.locator(".sites-quickbar")).to_be_visible()
             page.get_by_role("button", name="+ 批量粘贴 / 手工添加").click()
-            expect(page.locator(".sites-drawer")).to_be_visible()
+            expect(page.locator(".oh-ak-drawer")).to_be_visible()
             page.get_by_role("button", name="手工单站").click()
             page.locator("#wb-man-brand").fill("Anker")
             page.locator("#wb-man-url").fill(f"http://127.0.0.1:{fixture_port}")
             page.locator("#wb-man-region").fill("US")
-            page.locator(".sites-drawer").get_by_role("button", name="添加").click()
+            page.locator(".oh-ak-drawer").get_by_role("button", name="添加").click()
             expect(page.locator(".sites-dense-table")).to_contain_text("Anker", timeout=15000)
             # Second market so region facet unlock is observable
             page.get_by_role("button", name="+ 批量粘贴 / 手工添加").click()
-            expect(page.locator(".sites-drawer")).to_be_visible()
+            expect(page.locator(".oh-ak-drawer")).to_be_visible()
             page.get_by_role("button", name="手工单站").click()
             page.locator("#wb-man-brand").fill("Anker")
             page.locator("#wb-man-url").fill(f"http://127.0.0.1:{fixture_port}/de")
             page.locator("#wb-man-region").fill("DE")
-            page.locator(".sites-drawer").get_by_role("button", name="添加").click()
+            page.locator(".oh-ak-drawer").get_by_role("button", name="添加").click()
             expect(page.locator(".sites-dense-table")).to_contain_text("DE", timeout=15000)
             # Probe each site row until both show pass
             for _ in range(4):
@@ -734,7 +757,7 @@ def main() -> int:
             except Exception as e:
                 errors.append(f"regions facet after site select failed: {e}")
 
-            # Topbar Chinese: 看板/管理 (not Board/Admin), even with stale en locale
+            # Topbar view labels follow platform-locale
             page.evaluate(
                 """() => {
                   localStorage.setItem('platform-locale', 'en');
@@ -749,8 +772,16 @@ def main() -> int:
                   return btns.map((b) => (b.textContent || '').trim());
                 }"""
             )
-            if view_labels != ["看板", "管理"]:
-                errors.append(f"topbar view seg not Chinese: {view_labels}")
+            if view_labels != ["Board", "Admin"]:
+                errors.append(f"topbar view seg not English under locale=en: {view_labels}")
+            page.evaluate(
+                """() => {
+                  localStorage.setItem('platform-locale', 'zh');
+                  localStorage.setItem('news-board-ui-lang', 'zh');
+                }"""
+            )
+            goto(base + f"/?project_id={args.project}")
+            wait_shell_board(args.project)
 
             # Dual-line variant_label on SKU rows
             dual = page.evaluate(

@@ -1,8 +1,15 @@
 {
   "id": "shop-intel",
   "name": "Ecommerce Center",
+  "names": {
+    "zh": "电商中心",
+    "en": "Ecommerce Center"
+  },
   "icon": "shop-intel",
   "enabled": true,
   "entry": "index.html",
-  "version": "2026-12-17"
+  "version": "2026-12-17",
+  "subtitle": "站点价格与采集",
+  "order": 2,
+  "admin_entry": "web/admin/index.html"
 }

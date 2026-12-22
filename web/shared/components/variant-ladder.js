@@ -1,6 +1,7 @@
 import { clear, el } from "../dom.js";
 import { formatDiscount, formatMoney } from "../format.js";
 import { apiFetch } from "../api.js";
+import { availLabel, t } from "../board-i18n.js";
 
 /**
  * Same-product price ladder. Drawer path: no board filters (full ladder).
@@ -154,8 +155,8 @@ function rowFromVariant(v, display, fxBase, isCurrent, onClick) {
         el("div", {
           className: "muted",
           text: [
-            v.available ? "可售" : "缺货",
-            v.is_valid_promo ? `折扣 ${formatDiscount(v.discount_rate)}` : "",
+            availLabel(v.available),
+            v.is_valid_promo ? t(`折扣 ${formatDiscount(v.discount_rate)}`, `Discount ${formatDiscount(v.discount_rate)}`) : "",
           ]
             .filter(Boolean)
             .join(" · "),

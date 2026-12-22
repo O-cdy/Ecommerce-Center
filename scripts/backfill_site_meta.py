@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app.paths import shop_base_url
 from discovery.root_domain import classify_site_url, normalize_base_url
 
 
@@ -34,10 +35,12 @@ def api(base: str, method: str, path: str, body: dict | None = None) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default="http://127.0.0.1:8767")
+    ap.add_argument("--base", default=None)
     ap.add_argument("--project", default="ess")
     ap.add_argument("--apply-prod", action="store_true")
     args = ap.parse_args()
+    if not args.base:
+        args.base = shop_base_url()
 
     sites = api(args.base, "GET", f"/api/projects/{args.project}/sites").get("sites") or []
     print(f"sites={len(sites)} apply={args.apply_prod}")

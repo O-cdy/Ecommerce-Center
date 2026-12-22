@@ -24,6 +24,11 @@ def main():
     record_path = ROOT / "product.json"
     record = json.loads(record_path.read_text(encoding="utf-8"))
     record["name"] = name
+    names = manifest.get("names") if isinstance(manifest.get("names"), dict) else {}
+    record["names"] = {
+        "zh": str(names.get("zh") or name).strip() or name,
+        "en": str(names.get("en") or name).strip() or name,
+    }
     record_path.write_text(
         json.dumps(record, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

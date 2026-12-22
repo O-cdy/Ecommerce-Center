@@ -12,14 +12,30 @@
       } catch (e) {
         document.documentElement.dataset.theme = "system";
       }
+      try {
+        if (new URLSearchParams(location.search).get("embed") === "admin") {
+          document.documentElement.dataset.embed = "admin";
+        }
+      } catch (e) {}
     })();
   </script>
+  <style>
+    html[data-embed="admin"] #oh-topbar-root,
+    body[data-embed="admin"] #oh-topbar-root { display: none !important; }
+  </style>
   <link rel="stylesheet" href="/web/vendor/oh/tokens.css" />
+  <link rel="stylesheet" href="/web/vendor/oh/layout.css" />
   <link rel="stylesheet" href="/web/vendor/oh/topbar.css" />
+  <link rel="stylesheet" href="/web/vendor/oh-admin-kit/page-frame.css" />
   <link rel="stylesheet" href="/web/shared/tokens.css" />
   <link rel="stylesheet" href="/web/shared/chrome.css" />
 </head>
 <body data-page="admin">
+  <script>
+    try {
+      if (document.documentElement.dataset.embed === "admin") document.body.dataset.embed = "admin";
+    } catch (e) {}
+  </script>
   <div id="oh-topbar-root"></div>
   <div id="view-root" class="si-view-root"></div>
   <script type="module" src="/web/admin/admin.js"></script>

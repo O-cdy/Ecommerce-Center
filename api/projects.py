@@ -24,9 +24,11 @@ def list_projects(repo: Repository = Depends(get_repo)):
 
 @router.post("")
 def create_project(body: ProjectIn, repo: Repository = Depends(get_repo)):
-    repo.upsert_project(
+    created = repo.insert_project(
         body.id, body.name, enabled=body.enabled, base_currency=body.base_currency, fx_mode=body.fx_mode
     )
+    if not created:
+        raise HTTPException(409, "项目编号已存在")
     return {"ok": True, "project": repo.get_project(body.id)}
 
 
@@ -43,6 +45,18 @@ class ProjectPatch(BaseModel):
     enabled: bool | None = None
     base_currency: str | None = None
     fx_mode: str | None = None
+
+
+@router.delete("/{project_id}")
+def delete_project(project_id: str, repo: Repository = Depends(get_repo)):
+    if not repo.get_project(project_id):
+        raise HTTPException(404, "项目不存在")
+    if repo.count_projects() <= 1:
+        raise HTTPException(409, "不能删除最后一个项目")
+    if repo.count_project_sites(project_id) or repo.count_project_jobs(project_id):
+        raise HTTPException(409, "项目仍有站点或采集任务，请改用停用")
+    repo.delete_project(project_id)
+    return {"ok": True}
 
 
 @router.patch("/{project_id}")

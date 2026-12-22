@@ -33,13 +33,20 @@ class _PartialCollector:
             raw_payload_path="x.json.gz",
         )
         yield PageBatch(page=1, facts=[fact])
-        yield PageBatch(page=2, facts=[], error_message="HTTP 429 (circuit break, no retry)")
+        yield PageBatch(
+            page=2,
+            facts=[],
+            error_message="HTTP 429 (circuit break, no retry)",
+            http_status=429,
+            retry_after_s=0.0,
+        )
 
     def run_summary(self, job: CollectJob):
         raise NotImplementedError
 
 
-def test_worker_marks_partial_on_mid_job_failure():
+def test_worker_marks_partial_on_mid_job_failure(monkeypatch):
+    monkeypatch.setattr("app.worker.time.sleep", lambda *_a, **_k: None)
     ensure_data_dirs()
     conn = connect(get_db_path())
     init_db(conn)

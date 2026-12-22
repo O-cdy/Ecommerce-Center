@@ -3,9 +3,11 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from analytics.cache import cache_get, cache_set
 from analytics.cross_site import find_cross_site
+from analytics.event_types import BASELINE_EVENT_RAW, event_code
 from analytics.filters import (
     QueryFilter,
     known_region_codes,
@@ -18,6 +20,25 @@ from fx.convert import rate_to_base
 from fx.service import FxService
 from fx.types import FxSnapshot
 from storage.repository import Repository
+
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def captured_is_stale(captured_at: str | None, *, today: str | None = None) -> bool:
+    if not captured_at:
+        return False
+    raw = str(captured_at).strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return False
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    day = dt.astimezone(SHANGHAI).date().isoformat()
+    current = today or datetime.now(SHANGHAI).date().isoformat()
+    return day < current
 
 
 class BoardQueryService:
@@ -38,7 +59,9 @@ class BoardQueryService:
         )
         hit = cache_get(cache_key)
         if hit is not None:
-            return hit
+            cached = dict(hit)
+            cached["updated_at"] = self._project_updated_at(project_id)
+            return cached
         snap = self.fx.resolve_for_project(project_id)
         # Narrow numeric CTE (no title/image blobs) — same filter math as /skus.
         cte_sql, cte_args, where_sql, where_args = self._narrow_sku_cte(
@@ -120,6 +143,7 @@ class BoardQueryService:
                 "markets": markets_facet,
             },
             "fx_meta": self._fx_meta(snap),
+            "updated_at": self._project_updated_at(project_id),
             "excluded_anomaly_count": int(agg["excluded"] or 0),
         }
         cache_set(cache_key, out)
@@ -326,6 +350,7 @@ class BoardQueryService:
             "oos_count": int(agg.get("oos_count") or 0),
             "promo_count": int(agg.get("promo_count") or 0),
             "captured_at": agg.get("captured_at"),
+            "stale": captured_is_stale(agg.get("captured_at")),
             "sample_variant_id": sample_d.get("variant_id"),
             "sample_sku": sample_d.get("sku"),
             "sample_variant_label": build_variant_label(sample_d.get("option_values"), title),
@@ -576,7 +601,7 @@ class BoardQueryService:
                 }
             )
         events = [
-            dict(e)
+            {**dict(e), "event_type": event_code(e["event_type"])}
             for e in self.repo.conn.execute(
                 """
                 SELECT event_type, price, prev_price, compare_at_price, available, currency, captured_at, detail
@@ -1034,6 +1059,7 @@ class BoardQueryService:
             "available": bool(r.get("available")),
             "ever_available": bool(r.get("ever_available")),
             "captured_at": r.get("captured_at"),
+            "stale": captured_is_stale(r.get("captured_at")),
             "first_seen_at": r.get("first_seen_at"),
             "delta_native": r.get("delta_native"),
             "discount_rate": r.get("discount_rate"),
@@ -1074,7 +1100,7 @@ class BoardQueryService:
                         "count": int(r["cnt"] or 0),
                     }
                 )
-        order = ["北美", "欧洲", "亚太", "拉美与中东非", "其他"]
+        order = ["na", "eu", "apac", "latam_mea", "other"]
         return [groups[k] for k in order if k in groups]
 
     @staticmethod
@@ -1125,14 +1151,15 @@ class BoardQueryService:
         except Exception:
             has_tmp = None
         # Scope to current filter set; drop baseline-day first-seen noise (prev_price NULL + 变更).
+        baseline_marks = ",".join("?" for _ in BASELINE_EVENT_RAW)
         if has_tmp:
-            # Index-friendly: walk recent project events, EXISTS filter set, stop at 20.
-            events = [
+            # Walk recent project events, then collapse same product + direction.
+            raw_events = [
                 dict(e)
                 for e in self.repo.conn.execute(
-                    """
+                    f"""
                     SELECT e.event_type, e.price, e.prev_price, e.currency, e.captured_at,
-                           p.title, s.brand, e.variant_id
+                           p.title, s.brand, e.variant_id, v.product_id
                     FROM variant_events e
                     JOIN variants v ON v.id = e.variant_id
                     JOIN products p ON p.id = v.product_id
@@ -1141,33 +1168,44 @@ class BoardQueryService:
                       AND EXISTS (SELECT 1 FROM _ov_enriched ov WHERE ov.variant_id = e.variant_id)
                       AND NOT (
                         e.prev_price IS NULL
-                        AND e.event_type IN ('变更', '新品', '首次入库')
+                        AND e.event_type IN ({baseline_marks})
                       )
-                    ORDER BY e.captured_at DESC LIMIT 20
+                    ORDER BY e.captured_at DESC LIMIT 80
                     """,
-                    (project_id, cutoff),
+                    (project_id, cutoff, *BASELINE_EVENT_RAW),
                 ).fetchall()
             ]
         else:
-            events = [
+            raw_events = [
                 dict(e)
                 for e in self.repo.conn.execute(
                     """
                     SELECT e.event_type, e.price, e.prev_price, e.currency, e.captured_at,
-                           p.title, s.brand, e.variant_id
+                           p.title, s.brand, e.variant_id, v.product_id
                     FROM variant_events e
                     JOIN variants v ON v.id = e.variant_id
                     JOIN products p ON p.id = v.product_id
                     JOIN sites s ON s.id = e.site_id
                     WHERE e.project_id=? AND e.captured_at >= ?
-                    ORDER BY e.captured_at DESC LIMIT 20
+                    ORDER BY e.captured_at DESC LIMIT 80
                     """,
                     (project_id, cutoff),
                 ).fetchall()
             ]
+        events = []
+        seen: set[tuple[str, str]] = set()
+        for raw in raw_events:
+            item = {**raw, "event_type": event_code(raw.get("event_type"))}
+            key = (str(item.get("product_id") or item.get("variant_id") or ""), str(item.get("event_type") or ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            events.append(item)
+            if len(events) >= 20:
+                break
         brand_drops: dict[str, int] = {}
         for e in events:
-            if e.get("event_type") == "降价":
+            if e.get("event_type") == "price_down":
                 brand_drops[e["brand"]] = brand_drops.get(e["brand"], 0) + 1
         trend: list[dict[str, Any]] = []
         if has_tmp:
@@ -1218,6 +1256,41 @@ class BoardQueryService:
             "source": snap.source,
             "fallback_currencies": list(getattr(snap, "fallback_currencies", None) or []),
         }
+
+    def _project_updated_at(self, project_id: str) -> str | None:
+        """Latest completed collect time for the topbar updatedAt slot.
+
+        Prefer the newest finished job timestamp for the project. Fall back to
+        the newest variant_latest.captured_at when no finished job exists.
+        """
+        job_row = self.repo.conn.execute(
+            """
+            SELECT finished_at
+            FROM jobs
+            WHERE project_id=?
+              AND finished_at IS NOT NULL
+              AND TRIM(finished_at) != ''
+              AND status IN ('成功', 'partial', 'ok', 'succeeded', 'success')
+            ORDER BY finished_at DESC
+            LIMIT 1
+            """,
+            (project_id,),
+        ).fetchone()
+        if job_row and job_row["finished_at"]:
+            return str(job_row["finished_at"])
+        cap_row = self.repo.conn.execute(
+            """
+            SELECT MAX(captured_at) AS captured_at
+            FROM variant_latest
+            WHERE project_id=?
+              AND captured_at IS NOT NULL
+              AND TRIM(captured_at) != ''
+            """,
+            (project_id,),
+        ).fetchone()
+        if cap_row and cap_row["captured_at"]:
+            return str(cap_row["captured_at"])
+        return None
 
     @staticmethod
     def _site_domain(base_url: str) -> str:

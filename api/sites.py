@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from analytics.cache import invalidate
 from api.deps import get_repo
+from app.worker import business_date_today
 from storage.repository import Repository
 from collectors.price.probe import probe_shopify_ratio
 from discovery.fetch import fetch_text
@@ -36,7 +37,104 @@ class BatchIn(BaseModel):
 def list_sites(project_id: str, repo: Repository = Depends(get_repo)):
     if not repo.get_project(project_id):
         raise HTTPException(404, "project not found")
-    return {"sites": repo.list_sites(project_id)}
+    bday = business_date_today()
+    sites = repo.list_sites(project_id)
+    status_map = repo.site_collect_status_map(project_id, bday)
+    for s in sites:
+        extra = status_map.get(s["id"])
+        if extra:
+            s.update(extra)
+    return {"sites": sites}
+
+
+@router.get("/export")
+def export_sites(project_id: str, repo: Repository = Depends(get_repo)):
+    if not repo.get_project(project_id):
+        raise HTTPException(404, "project not found")
+    from datetime import datetime, timezone
+
+    sites = []
+    for s in repo.list_sites(project_id):
+        sites.append(
+            {
+                "brand": s.get("brand") or "",
+                "base_url": s.get("base_url") or "",
+                "region": s.get("region") or "",
+                "form": s.get("form") or "",
+                "currency": s.get("currency") or "",
+                "enabled": bool(s.get("enabled")),
+            }
+        )
+    return {
+        "schema": "shop-intel.sites.v1",
+        "exported_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "project_id": project_id,
+        "sites": sites,
+    }
+
+
+class SitesImportIn(BaseModel):
+    sites: list[dict] = Field(default_factory=list)
+
+
+@router.post("/import")
+def import_sites(project_id: str, body: SitesImportIn, repo: Repository = Depends(get_repo)):
+    if not repo.get_project(project_id):
+        raise HTTPException(404, "project not found")
+    inserted = updated = unchanged = skipped = 0
+    existing = {normalize_base_url(s["base_url"]): s for s in repo.list_sites(project_id)}
+    for raw in body.sites or []:
+        url = (raw.get("base_url") or "").strip()
+        if not url:
+            skipped += 1
+            continue
+        try:
+            base = normalize_base_url(url)
+        except Exception:
+            skipped += 1
+            continue
+        brand = (raw.get("brand") or "").strip() or "Unknown"
+        region = raw.get("region")
+        form = raw.get("form")
+        currency = raw.get("currency")
+        prev = existing.get(base)
+        if prev is None:
+            meta = classify_site_url(base)
+            repo.upsert_site(
+                site_id=None,
+                project_id=project_id,
+                brand=brand,
+                base_url=base,
+                region=region if region not in (None, "") else (meta.region if meta else None),
+                form=form if form not in (None, "") else None,
+                currency=currency if currency not in (None, "") else (meta.currency if meta else None),
+                enabled=False,
+            )
+            inserted += 1
+            existing[base] = {"base_url": base}
+            continue
+        same = (
+            (prev.get("brand") or "") == brand
+            and (prev.get("region") or "") == (region or "")
+            and (prev.get("form") or "") == (form or prev.get("form") or "")
+            and (prev.get("currency") or "") == (currency or "")
+        )
+        if same:
+            unchanged += 1
+            continue
+        repo.upsert_site(
+            site_id=prev["id"],
+            project_id=project_id,
+            brand=brand,
+            base_url=prev["base_url"],
+            region=region if region not in (None, "") else prev.get("region"),
+            form=form if form not in (None, "") else (prev.get("form") or "独立域"),
+            currency=currency if currency not in (None, "") else prev.get("currency"),
+            enabled=bool(prev.get("enabled")),
+        )
+        updated += 1
+    invalidate(project_id)
+    return {"inserted": inserted, "updated": updated, "unchanged": unchanged, "skipped": skipped}
 
 
 @router.post("")

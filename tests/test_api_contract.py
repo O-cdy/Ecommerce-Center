@@ -23,7 +23,15 @@ def test_health_and_project_crud(tmp_path, monkeypatch):
     with TestClient(app) as client:
         r = client.get("/api/health")
         assert r.status_code == 200
-        assert r.json()["ok"] is True
+        body = r.json()
+        assert body["ok"] is True
+        assert body["display_name"] == "Ecommerce Center"
+        assert body["names"]["zh"] == "电商中心"
+        assert body["names"]["en"] == "Ecommerce Center"
+        log = client.get("/api/changelog")
+        assert log.status_code == 200
+        entries = log.json()["entries"]
+        assert entries and entries[0]["title"]
 
         r = client.post("/api/projects", json={"id": "smoke-ess", "name": "冒烟储能"})
         assert r.status_code == 200

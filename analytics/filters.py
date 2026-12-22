@@ -12,15 +12,29 @@ ALLOWED_LIMIT = frozenset({50, 100, 200})
 ALLOWED_WINDOW = frozenset({"7", "30", "90", "all"})
 ALLOWED_DISPLAY = frozenset({"native", "base"})
 
-# Light region groups for facets (unmapped → 其他).
+# Canonical market codes. Chinese labels remain accepted as query aliases.
 REGION_GROUPS: dict[str, list[str]] = {
-    "北美": ["US", "CA", "MX"],
-    "欧洲": ["EU", "GB", "UK", "DE", "FR", "IT", "ES", "NL", "PL", "SE", "CH", "IE"],
-    "亚太": ["JP", "KR", "CN", "TW", "HK", "SG", "AU", "NZ", "IN", "TH", "MY", "ID", "PH", "VN"],
-    "拉美与中东非": ["BR", "CL", "AR", "CO", "PE", "AE", "SA", "ZA", "EG", "TR", "IL", "NG"],
+    "na": ["US", "CA", "MX"],
+    "eu": ["EU", "GB", "UK", "DE", "FR", "IT", "ES", "NL", "PL", "SE", "CH", "IE", "BE"],
+    "apac": ["JP", "KR", "CN", "TW", "HK", "SG", "AU", "NZ", "IN", "TH", "MY", "ID", "PH", "VN"],
+    "latam_mea": ["BR", "CL", "AR", "CO", "PE", "AE", "SA", "ZA", "EG", "TR", "IL", "NG"],
 }
 
-ALLOWED_MARKETS = frozenset(list(REGION_GROUPS.keys()) + ["其他"])
+MARKET_ALIASES: dict[str, str] = {
+    "na": "na",
+    "北美": "na",
+    "eu": "eu",
+    "欧洲": "eu",
+    "apac": "apac",
+    "亚太": "apac",
+    "latam_mea": "latam_mea",
+    "拉美与中东非": "latam_mea",
+    "other": "other",
+    "其他": "other",
+}
+
+ALLOWED_MARKETS = frozenset(MARKET_ALIASES)
+CANONICAL_MARKETS = frozenset(list(REGION_GROUPS.keys()) + ["other"])
 
 # Light CN labels for country facet (fallback to code).
 REGION_CN: dict[str, str] = {
@@ -39,6 +53,7 @@ REGION_CN: dict[str, str] = {
     "SE": "瑞典",
     "CH": "瑞士",
     "IE": "爱尔兰",
+    "BE": "比利时",
     "JP": "日本",
     "KR": "韩国",
     "CN": "中国",
@@ -75,14 +90,21 @@ def region_cn_label(region: str) -> str:
     return REGION_CN.get(code, code)
 
 
+def canonical_market(market: str | None) -> str:
+    raw = (market or "").strip()
+    if not raw:
+        return ""
+    return MARKET_ALIASES.get(raw, MARKET_ALIASES.get(raw.lower(), ""))
+
+
 def region_group_label(region: str) -> str:
     r = (region or "").strip().upper()
     if not r:
-        return "其他"
+        return "other"
     for label, members in REGION_GROUPS.items():
         if r in {m.upper() for m in members}:
             return label
-    return "其他"
+    return "other"
 
 
 def known_region_codes() -> set[str]:
@@ -104,14 +126,12 @@ def resolve_market_regions(
     - Both: intersection (empty intersection stays empty → no rows).
     """
     explicit = [r for r in (regions or []) if r]
-    m = (market or "").strip()
-    if m and m not in ALLOWED_MARKETS:
-        m = ""
+    m = canonical_market(market)
     if not m:
         return explicit, False
-    if m == "其他":
+    if m == "other":
         if explicit:
-            return [r for r in explicit if region_group_label(r) == "其他"], False
+            return [r for r in explicit if region_group_label(r) == "other"], False
         return [], True
     members = {x.upper() for x in REGION_GROUPS.get(m, [])}
     if explicit:
@@ -158,8 +178,8 @@ class QueryFilter:
         days = self.days
         if days is not None and days < 0:
             days = None
-        market = (self.market or "").strip() or None
-        if market and market not in ALLOWED_MARKETS:
+        market = canonical_market(self.market) or None
+        if market and market not in CANONICAL_MARKETS:
             market = None
         regions, market_other = resolve_market_regions(market, self.regions)
         return QueryFilter(

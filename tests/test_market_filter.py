@@ -36,7 +36,7 @@ def test_resolve_market_regions_intersect():
     regs, other = resolve_market_regions("北美", ["US", "DE"])
     assert other is False
     assert [r.upper() for r in regs] == ["US"]
-    regs2, other2 = resolve_market_regions("北美", None)
+    regs2, other2 = resolve_market_regions("na", None)
     assert other2 is False
     assert "US" in [r.upper() for r in regs2]
     assert "CA" in [r.upper() for r in regs2]
@@ -44,9 +44,10 @@ def test_resolve_market_regions_intersect():
 
 def test_normalized_market_only():
     n = QueryFilter(market="欧洲").normalized()
-    assert n.market == "欧洲"
+    assert n.market == "eu"
     assert n.market_other is False
     assert "DE" in [r.upper() for r in n.regions]
+    assert "BE" in [r.upper() for r in n.regions]
 
 
 def _seed(tmp_path):
@@ -109,16 +110,16 @@ def test_market_filters_skus_and_facets(tmp_path):
     ov = svc.overview("p1", QueryFilter(days=7))
     assert "markets" in ov["facets"]
     market_vals = {m["value"] for m in ov["facets"]["markets"]}
-    assert "北美" in market_vals or "欧洲" in market_vals
+    assert "na" in market_vals or "eu" in market_vals
 
     na = svc.skus("p1", QueryFilter(days=7, market="北美"))
     assert na["total"] >= 1
     assert all((s.get("region") or "").upper() in {"US", "CA", "MX"} for s in na["skus"])
 
-    # market ∩ country: DE under 北美 → empty
-    empty = svc.skus("p1", QueryFilter(days=7, market="北美", regions=["DE"]))
+    # market ∩ country: DE under na → empty
+    empty = svc.skus("p1", QueryFilter(days=7, market="na", regions=["DE"]))
     assert empty["total"] == 0
 
-    eu = svc.skus("p1", QueryFilter(days=7, market="欧洲", regions=["DE"]))
+    eu = svc.skus("p1", QueryFilter(days=7, market="eu", regions=["DE"]))
     assert eu["total"] >= 1
     assert all((s.get("region") or "").upper() == "DE" for s in eu["skus"])

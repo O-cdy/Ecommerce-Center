@@ -196,10 +196,55 @@ def test_overview_excludes_anomaly_and_disjunctive(tmp_path):
     ov = svc.overview("p1", QueryFilter(days=30))
     assert ov["excluded_anomaly_count"] >= 1
     assert ov["kpi"]["promo"] >= 1
+    assert "updated_at" in ov
     sk = svc.skus("p1", QueryFilter(days=30, kpi="down"))
     ov2 = svc.overview("p1", QueryFilter(days=30))
     assert ov2["kpi"]["promo"] == ov["kpi"]["promo"]
     assert isinstance(sk["total"], int)
+    conn.close()
+
+
+def test_overview_updated_at_prefers_finished_job(tmp_path):
+    conn, repo, *_ = _seed(tmp_path)
+    svc = BoardQueryService(repo)
+    conn.execute(
+        "UPDATE variant_latest SET captured_at=? WHERE project_id=?",
+        ("2026-12-01T00:00:00Z", "p1"),
+    )
+    conn.commit()
+    only_cap = svc.overview("p1", QueryFilter(days=30))
+    assert only_cap["updated_at"] == "2026-12-01T00:00:00Z"
+    conn.execute(
+        """
+        INSERT INTO jobs(
+          id, project_id, data_type, status, reason, scope_json,
+          created_at, updated_at, started_at, finished_at, products_seen, variants_seen, progress_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "job-ok",
+            "p1",
+            "catalog",
+            "成功",
+            None,
+            "{}",
+            "2026-12-10T00:00:00Z",
+            "2026-12-10T01:00:00Z",
+            "2026-12-10T00:00:00Z",
+            "2026-12-10T01:00:00Z",
+            1,
+            1,
+            "{}",
+        ),
+    )
+    conn.commit()
+    with_job = svc.overview("p1", QueryFilter(days=30))
+    assert with_job["updated_at"] == "2026-12-10T01:00:00Z"
+    conn.execute("DELETE FROM jobs WHERE id=?", ("job-ok",))
+    conn.execute("DELETE FROM variant_latest WHERE project_id=?", ("p1",))
+    conn.commit()
+    blank = svc.overview("p1", QueryFilter(days=30))
+    assert blank["updated_at"] is None
     conn.close()
 
 
